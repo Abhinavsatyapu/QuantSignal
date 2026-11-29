@@ -538,7 +538,7 @@ def create_app(db: DB | None = None, data: Data | None = None, start_agent: bool
         cap = float(b.get("capital") or sa_config()["capital"])
         if cap <= 0:
             raise HTTPException(400, "capital must be positive")
-        db.kv_set("sa_paper", {"cash": cap, "start_cash": cap, "positions": [], "closed": [], "equity": [], "halted": None,
+        db.kv_set("sa_paper", {"epoch": uuid.uuid4().hex[:8], "cash": cap, "start_cash": cap, "positions": [], "closed": [], "equity": [], "halted": None,
                                "events": [f"reset to {cap:,.2f} USD"], "fees": 0.0, "slippage": 0.0, "borrow": 0.0})
         return {"ok": True}
 
@@ -657,8 +657,9 @@ def create_app(db: DB | None = None, data: Data | None = None, start_agent: bool
 
     @app.get("/api/sa/live")
     def sa_live():
-        book = db.kv_get("sa_paper") or {}
-        return clean({"snapshot": db.kv_get("sa_live"), "trade_log": (book.get("trade_log") or [])[-200:], "intraday": (book.get("intraday") or [])[-1500:],
+        book = live_engine.book if (live_engine.book is not None and live_engine.streaming) else (db.kv_get("sa_paper") or {})
+        snap = db.kv_get("sa_live")
+        return clean({"snapshot": snap, "trade_log": (book.get("trade_log") or [])[-200:], "intraday": (book.get("intraday") or [])[-1500:],
                       "positions": book.get("positions", []), "cash": book.get("cash"), "start_cash": book.get("start_cash"),
                       "fees": book.get("fees"), "slippage": book.get("slippage"), "borrow": book.get("borrow"),
                       "realized": sum(c.get("net_pnl", 0) for c in book.get("closed", [])), "closed": (book.get("closed") or [])[-100:],

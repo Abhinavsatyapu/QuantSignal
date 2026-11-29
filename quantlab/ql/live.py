@@ -1,8 +1,9 @@
 """Live paper trading for the Statistical Arbitrage Lab.
 
-During US market hours, roughly once a minute:
-  1. fetch current quotes (Nasdaq quote API; each labelled live / delayed by the
-     provider's own real-time flag) for every watched pair and open position
+During US market hours, every 2 seconds (once a minute if the price stream is off):
+  1. read current prices from the in-memory price stream (ql/stream.py: Finnhub
+     real-time trade websocket + Nasdaq real-time last sale with bid/ask; each
+     labelled live / delayed and carrying its age) for every watched pair
   2. recompute each pair's z-score with the current prices against the pair's
      daily spread history (strategy I: Kalman hedge ratio, adaptive lookback)
   3. exit open positions on convergence, stop, cointegration breakdown or time stop
@@ -35,7 +36,10 @@ from .db import DB  # noqa: E402
 from .salab import DEFAULT_CONFIG, equity as book_equity  # noqa: E402
 from .strategies import LIBRARY, run as run_strategy  # noqa: E402
 
-POLL_SECONDS = 60
+POLL_SECONDS = 60          # without the price stream
+FAST_SECONDS = 2.0         # with the price stream: decisions every 2 s from in-memory prices
+SAVE_SECONDS = 10.0        # book persisted at least this often (immediately after any trade)
+POINT_SECONDS = 30.0       # intraday equity point spacing
 MAX_EQUITY_POINTS = 3000
 
 
@@ -57,27 +61,42 @@ class LiveEngine:
         self.ctx: dict = {}
         self.ctx_day = None
         from .abpaper import ABPaper
+        from .stream import PriceStream
         self.ab = ABPaper(data, log=log)
+        self.stream = PriceStream(data, log=log)
+        self.streaming = False
+        self.book = None
+        self.saved_at = 0.0
+        self.snap_at = 0.0
+        self.point_at = 0.0
+        self.prep_at = 0.0
+        self.lease_at = 0.0
+        self.ticks = 0
+        self.tick_ms = None
 
     # ------------------------------------------------------------ lease
     def lease(self) -> bool:
-        cur = self.db.kv_get("live_lease") or {}
         t = time.time()
+        if t - self.lease_at < 30:
+            return True
+        cur = self.db.kv_get("live_lease") or {}
         if cur.get("owner") not in (None, self.owner) and cur.get("until", 0) > t:
             return False
         self.db.kv_set("live_lease", {"owner": self.owner, "until": t + 180})
+        self.lease_at = t
         return True
 
     def release(self):
         if (self.db.kv_get("live_lease") or {}).get("owner") == self.owner:
             self.db.kv_set("live_lease", {})
+        self.lease_at = 0.0
 
     # ------------------------------------------------------------ daily context
     def prepare(self, cfg) -> None:
         """Per-pair statistics from daily closes, refreshed once per day."""
         scan = self.db.kv_get("latest_scan") or {}
         day = scan.get("asof")
-        book = self.db.kv_get("sa_paper") or {}
+        book = self.book or self.db.kv_get("sa_paper") or {}
         held = {(p["y"], p["x"]) for p in book.get("positions", [])}
         pairs = [(r["y"], r["x"], r) for r in scan.get("accepted", [])[:int(cfg.get("watch_pairs", 12))]]
         pairs += [(y, x, None) for (y, x) in held if (y, x) not in {(a, b) for a, b, _ in pairs}]
@@ -113,10 +132,22 @@ class LiveEngine:
 
     # ------------------------------------------------------------ quotes & fills
     def quotes(self, symbols) -> dict:
-        out = {}
-        for s in symbols:
-            out[s] = self.data.quote(s, max_age=20)
-        return out
+        if self.streaming:
+            return {s: self.stream.get(s) for s in symbols}
+        return {s: self.data.quote(s, max_age=20) for s in symbols}
+
+    def load_book(self, cfg):
+        """Book lives in memory between saves; a reset in the UI (new epoch) wins."""
+        db_book = self.db.kv_get("sa_paper") if (self.book is None or time.time() - self.saved_at >= SAVE_SECONDS) else None
+        if self.book is None or (db_book is not None and db_book.get("epoch") != self.book.get("epoch")):
+            self.book = db_book or {"cash": cfg["capital"], "start_cash": cfg["capital"], "positions": [], "closed": [], "equity": [],
+                                    "halted": None, "events": [], "fees": 0.0, "slippage": 0.0, "borrow": 0.0}
+        return self.book
+
+    def save_book(self, force=False):
+        if self.book is not None and (force or time.time() - self.saved_at >= SAVE_SECONDS):
+            self.db.kv_set("sa_paper", self.book)
+            self.saved_at = time.time()
 
     @staticmethod
     def fill_price(q: dict, qty: float, half: float):
@@ -143,12 +174,17 @@ class LiveEngine:
         snap = {"at": time.time(), "at_ny": now_ny(), "market_open": market_open(), "owner": self.owner.split("-")[0], "pairs": []}
         if not market_open():
             snap["note"] = "US market closed — live paper trading resumes at the next open (9:30 ET / 8:00 PM IST)."
-            self.db.kv_set("sa_live", snap)
+            if self.book is not None:          # hand the book back to the database (the daily job may update it overnight)
+                self.save_book(force=True); self.book = None
+            if time.time() - self.snap_at >= 30:
+                self.db.kv_set("sa_live", snap); self.snap_at = time.time()
             return snap
-        self.prepare(cfg)
-        book = self.db.kv_get("sa_paper") or {"cash": cfg["capital"], "start_cash": cfg["capital"], "positions": [], "closed": [], "equity": [],
-                                                "halted": None, "events": [], "fees": 0.0, "slippage": 0.0, "borrow": 0.0}
+        t_start = time.time()
+        book = self.load_book(cfg)
+        if t_start - self.prep_at >= 60 or not self.ctx:
+            self.prepare(cfg); self.prep_at = t_start
         book.setdefault("trade_log", []); book.setdefault("intraday", [])
+        traded = False
         syms = sorted({s for c in self.ctx.values() for s in (c["y"], c["x"])} | {s for p in book["positions"] for s in (p["y"], p["x"])})
         Q = self.quotes(syms)
         today = dt.datetime.now(NY).date().isoformat()
@@ -195,7 +231,7 @@ class LiveEngine:
             book["closed"].append({**p, "status": "closed", "exit_date": today, "exit_time": now_ny(), "exit_y": fy, "exit_x": fx, "exit_reason": why,
                                    "gross_pnl": round(gross + p["slippage"], 4), "net_pnl": round(net, 4), "z_exit": _r(z, 3),
                                    "leg_pnl": {p["y"]: round(p["qty_y"] * (fy - p["entry_y"]), 4), p["x"]: round(p["qty_x"] * (fx - p["entry_x"]), 4)}})
-            book["positions"].remove(p)
+            book["positions"].remove(p); traded = True
             log_trade("EXIT", p, (fy, fx, sy, sx, f"{qy['status']}/{qx['status']}"), f"{why}; net {net:+.2f} USD", {"net_pnl": round(net, 4)})
 
         # ---- marks, equity, halt
@@ -263,22 +299,36 @@ class LiveEngine:
                  "entry_y": fy, "entry_x": fx, "entry_date": today, "entry_time": now_ny(), "hedge_ratio": _r(c["beta"]), "half_life": _r(c["half_life"], 2),
                  "z_entry": _r(z, 3), "z_live": z, "status": "open", "fees": f, "slippage": sl, "borrow": 0.0, "strategy": "I-live",
                  "why": f"live z {z:.2f} beyond band ±{c['band']:.2f}; EG p {c['coint_p']:.3f}, ADF p {c['adf_p']:.3f}, half-life {c['half_life']:.1f}"}
-            book["positions"].append(p); live.append(p)
+            book["positions"].append(p); live.append(p); traded = True
             book["fees"] += f; book["slippage"] += sl
             log_trade("ENTRY", p, (fy, fx, sy, sx, f"{qy['status']}/{qx['status']}"), p["why"])
             row["position"] = side
 
         eq = book_equity(book, mark)
-        book["intraday"] = (book["intraday"] + [[now_ny(), round(eq, 4)]])[-MAX_EQUITY_POINTS:]
+        now = time.time()
+        if traded or now - self.point_at >= POINT_SECONDS:
+            book["intraday"] = (book["intraday"] + [[now_ny(), round(eq, 4)]])[-MAX_EQUITY_POINTS:]
+            self.point_at = now
         book["live_updated"] = now_ny()
         for p in book["positions"]:
             if p["status"] == "open":
                 p["unrealized_live"] = _r(p["qty_y"] * (mark(p["y"]) - p["entry_y"]) + p["qty_x"] * (mark(p["x"]) - p["entry_x"]), 4)
-        self.db.kv_set("sa_paper", book)
-        snap.update(equity=round(eq, 4), positions=len(book["positions"]), quotes={s: {k: Q[s].get(k) for k in ("price", "bid", "ask", "status", "provider_time", "error", "source")} for s in syms})
+        self.save_book(force=traded)
+        # streaming: legs of held positions and of pairs near their band refresh fastest
+        hot = {s for p in book["positions"] for s in (p["y"], p["x"])}
+        for r in snap["pairs"]:
+            if r.get("z") is not None and r.get("band") and abs(r["z"]) >= 0.6 * r["band"]:
+                hot |= {r["y"], r["x"]}
+        self.stream.set_watch(syms, hot)
+        self.ticks += 1
+        self.tick_ms = round((time.time() - t_start) * 1000, 1)
+        snap.update(equity=round(eq, 4), positions=len(book["positions"]), quotes={s: {k: Q[s].get(k) for k in ("price", "bid", "ask", "status", "provider_time", "error", "source", "age_s", "trade_lag_ms")} for s in syms},
+                    engine={"streaming": self.streaming, "interval_s": FAST_SECONDS if self.streaming else POLL_SECONDS, "tick_ms": self.tick_ms, "ticks": self.ticks,
+                            "stream": self.stream.state() if self.streaming else None})
         statuses = [q.get("status") for q in Q.values()]
         snap["data_status"] = "live" if statuses and all(s == "live" for s in statuses) else "delayed" if any(s in ("live", "delayed") for s in statuses) else "unavailable"
-        self.db.kv_set("sa_live", snap)
+        if traded or now - self.snap_at >= 3:
+            self.db.kv_set("sa_live", snap); self.snap_at = now
         return snap
 
 
@@ -293,23 +343,32 @@ def _gross(book, mark):
 def run_loop(engine: LiveEngine, minutes: float, stop=lambda: False):
     deadline = time.time() + minutes * 60
     closed_polls = 0
+    ab_at = 0.0
+    engine.stream.start(); engine.streaming = True
     while time.time() < deadline and not stop():
         t0 = time.time()
+        is_open = market_open()
         if engine.lease():
             try:
                 s = engine.poll()
                 closed_polls = 0 if s.get("market_open") else closed_polls + 1
             except Exception as e:
                 engine.log(f"live: error {e}")
-            try:
-                engine.ab.poll_all()          # Strategy A vs B forward paper runs
-            except Exception as e:
-                engine.log(f"ab-paper: error {e}")
+            if t0 - ab_at >= 60:
+                ab_at = t0
+                try:
+                    engine.ab.poll_all()          # Strategy A vs B forward paper runs
+                except Exception as e:
+                    engine.log(f"ab-paper: error {e}")
+        else:
+            engine.book = None                    # another process trades; re-read its book when we take over
         n = dt.datetime.now(NY)
         after_close = n.weekday() >= 5 or n.hour >= 16
         if closed_polls >= 3 and after_close and minutes < 600:
             break          # scheduled job: today's session is over, stop early
-        time.sleep(max(5, POLL_SECONDS - (time.time() - t0)))
+        interval = FAST_SECONDS if is_open else POLL_SECONDS
+        time.sleep(max(0.2, interval - (time.time() - t0)))
+    engine.save_book(force=True)
     engine.release()
 
 
