@@ -610,6 +610,51 @@ def create_app(db: DB | None = None, data: Data | None = None, start_agent: bool
     live_engine = LiveEngine(data, owner=f"web-{os.getpid()}", log=lambda m: print(m, flush=True))
     app.state.live = live_engine
 
+    # ------------------------------------------------------------ Strategy A vs B forward paper trading
+    ab = live_engine.ab
+
+    def ab_view(r):
+        out = {k: v for k, v in r.items() if k != "books"}
+        out["books"] = {}
+        for lab, bk in r["books"].items():
+            b = dict(bk); b["trades"] = bk["trades"][-150:]
+            out["books"][lab] = b
+        return out
+
+    @app.get("/api/abpaper")
+    def ab_list(refresh: int = 1):
+        runs = ab.runs()
+        stale = any(r["status"] != "stopped" and time.time() - (r.get("last_poll_ts") or 0) > 30 for r in runs)
+        if refresh and stale and live_engine.lease():
+            try:
+                ab.poll_all()
+            except Exception as e:
+                print(f"ab-paper refresh failed: {e}", flush=True)
+            runs = ab.runs()
+        return clean({"runs": [ab_view(r) for r in runs], "market_open": market_open(), "costs": ab.costs(), "server_time": time.time()})
+
+    @app.post("/api/abpaper/start")
+    async def ab_start(req: Request):
+        b = await req.json()
+        try:
+            r = ab.start(b["a"], b["b"], b["y"], b["x"], float(b.get("capital") or 100000), b.get("params_a"), b.get("params_b"), b.get("source"))
+        except (ValueError, KeyError) as e:
+            raise HTTPException(400, str(e))
+        return clean(ab_view(next(x for x in ab.runs() if x["id"] == r["id"])))
+
+    @app.post("/api/abpaper/{rid}/stop")
+    def ab_stop(rid: str):
+        try:
+            ab.stop(rid)
+        except KeyError:
+            raise HTTPException(404, "unknown run")
+        return {"ok": True}
+
+    @app.delete("/api/abpaper/{rid}")
+    def ab_delete(rid: str):
+        ab.delete(rid)
+        return {"ok": True}
+
     @app.get("/api/sa/live")
     def sa_live():
         book = db.kv_get("sa_paper") or {}

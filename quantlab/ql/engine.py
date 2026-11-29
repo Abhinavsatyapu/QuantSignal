@@ -61,11 +61,24 @@ def walk_forward(panel: dict, key: str, pair: list[str], start: str, end: str, c
     grid neighbours, penalised when it trades too rarely), then apply it to the
     following unseen test window. OOS returns are stitched together."""
     C, O = panel["close"][pair], panel["open"][pair]
-    idx = C.index[(C.index >= pd.Timestamp(start)) & (C.index <= pd.Timestamp(end))]
+    # Test windows cover [start, end]; training windows may reach back BEFORE start,
+    # so a short selected range still gets a proper walk-forward instead of failing.
+    idx = C.index[C.index <= pd.Timestamp(end)]
+    s0 = int(np.searchsorted(idx, pd.Timestamp(start)))
+    notes = []
+    if train_days + 20 > len(idx) and len(idx) >= 146:
+        notes.append(f"training window shortened from {train_days} to {len(idx) - 20} sessions (only {len(idx)} sessions of history)")
+        train_days = len(idx) - 20
+    first = max(s0, train_days)
+    if s0 > 0 and first == s0:
+        notes.append(f"training windows use history before {idx[s0].date()}")
+    if first > s0 and first < len(idx):
+        notes.append(f"first test window starts {idx[first].date()} — the first {train_days} sessions are needed for training")
+    note = "; ".join(notes) or None
     combos = [fixed] if fixed else _grid(key, max_combos)
     outs = [run_strategy(key, C, O, p) for p in combos]
     folds, oos_parts, trades, all_train_sr = [], [], [], []
-    i = train_days
+    i = first
     while i + 20 <= len(idx):
         tr0, tr1 = idx[i - train_days], idx[i - 1]
         te0, te1 = idx[i], idx[min(i + test_days, len(idx)) - 1]
@@ -88,7 +101,7 @@ def walk_forward(panel: dict, key: str, pair: list[str], start: str, end: str, c
         trades.extend(r.trades)
         i += test_days
     if not oos_parts:
-        return {"ok": False, "error": f"not enough history: need more than {train_days + 20} sessions in the selected range, have {len(idx)}"}
+        return {"ok": False, "error": f"not enough history: need at least {train_days + 20} sessions up to {end} (have {len(idx)}) and 20 sessions inside the selected range (have {len(idx) - s0})"}
     oos = pd.concat(oos_parts)
     oos = oos[~oos.index.duplicated()]
     eq = capital * (1 + oos).cumprod()
@@ -110,7 +123,7 @@ def walk_forward(panel: dict, key: str, pair: list[str], start: str, end: str, c
     m["deflated_sharpe"] = _r(stats.deflated_sharpe(oos.to_numpy(), max(len(combos), 1), sr_var))
     m["fold_positive_share"] = _r(np.mean([f["test_sharpe"] > 0 for f in folds]))
     m["n_trials"] = len(combos)
-    return {"ok": True, "folds": folds, "metrics": m, "series": metrics.series(res, capital), "oos_daily": oos,
+    return {"ok": True, "note": note, "train_days": train_days, "folds": folds, "metrics": m, "series": metrics.series(res, capital), "oos_daily": oos,
             "trades": trades[-400:], "combos_tested": len(combos)}
 
 
@@ -161,13 +174,44 @@ def compare(panel: dict, a: str, b: str, pair: list[str], start: str, end: str, 
     sens_a = cost_sensitivity(panel, a, pair, params_a, start, end, capital, costs)
     sens_b = cost_sensitivity(panel, b, pair, params_b, start, end, capital, costs)
     verdict = decide(wf_a, wf_b, a, b)
+    diag = {"A": activity(full_a, wf_a, a, start, end), "B": activity(full_b, wf_b, b, start, end)}
+    for k, d in diag.items():
+        if d.get("explain"):
+            verdict.setdefault("why", []).append(f"strategy {k}: {d['explain']}")
     rep = report(a, b, pair, full_a, full_b, wf_a, wf_b, sens_a, sens_b, verdict, costs, start, end, capital)
     strip = lambda r: {k: v for k, v in r.items() if not k.startswith("_")}
     stripwf = lambda r: {k: v for k, v in r.items() if k != "oos_daily"}
     return {"id": uuid.uuid4().hex[:12], "a": a, "b": b, "pair": pair, "start": start, "end": end, "capital": capital,
             "costs": costs.as_dict(), "full": {"A": strip(full_a), "B": strip(full_b)},
             "oos": {"A": stripwf(wf_a), "B": stripwf(wf_b)}, "cost_sensitivity": {"A": sens_a, "B": sens_b},
-            "verdict": verdict, "report": rep, "data_warnings": panel.get("warnings", [])}
+            "verdict": verdict, "report": rep, "activity": diag, "data_warnings": panel.get("warnings", []),
+            "paper_params": {"A": _last_params(wf_a, a, params_a), "B": _last_params(wf_b, b, params_b)}}
+
+
+def _last_params(wf, key, given):
+    """Parameters to paper-trade: the set walk-forward chose for its latest fold."""
+    f = (wf.get("folds") or [])
+    return {**LIBRARY[key].defaults, **(f[-1]["params"] if f else (given or {}))}
+
+
+def activity(full, wf, key, start, end) -> dict:
+    """Explain a strategy that barely trades (e.g. a cointegration gate that never opened)."""
+    out = full.get("_out")
+    m = full["metrics"]
+    d = {"trades_full": m.get("trades"), "trades_oos": (wf.get("metrics") or {}).get("trades")}
+    g = out.diag.get("gate") if out is not None else None
+    if isinstance(g, pd.Series):
+        gs = g[(g.index >= pd.Timestamp(start)) & (g.index <= pd.Timestamp(end))].astype(float)
+        d["gate_open_share"] = _r(gs.mean()) if len(gs) else None
+    if not m.get("trades"):
+        if d.get("gate_open_share") is not None and d["gate_open_share"] < 0.1:
+            d["explain"] = (f"no trades — its cointegration gate was open on only {d['gate_open_share'] * 100:.1f}% of sessions, i.e. this pair is "
+                            "not cointegrated over this period. Pick a pair that passes the Scanner's tests.")
+        else:
+            d["explain"] = "no trades — the entry threshold was never reached while its filters allowed a trade"
+    elif m.get("trades", 0) < 5:
+        d["explain"] = f"only {m['trades']} trades in the full period — statistics are not meaningful"
+    return d
 
 
 def decide(wf_a, wf_b, a, b, min_trades=10, min_days=250, alpha=0.10) -> dict:
@@ -194,7 +238,7 @@ def decide(wf_a, wf_b, a, b, min_trades=10, min_days=250, alpha=0.10) -> dict:
     if not np.isfinite(p) or p >= alpha:
         why.append(f"the out-of-sample return difference is not significant (bootstrap p = {p:.2f}, need < {alpha})" if np.isfinite(p) else "too few overlapping days to test the difference")
     if (lm["sharpe"] or 0) <= 0:
-        why.append(f"the leading strategy ({lead}) has a non-positive out-of-sample Sharpe ({_n(lm['sharpe'])})")
+        why.append(f"the leading strategy ({lead}) has a non-positive out-of-sample Sharpe ({_n(lm['sharpe'] or 0.0)})")
     if why:
         return {"winner": None, "label": "Insufficient evidence — no winner declared", "why": why, **detail}
     name = LIBRARY[a if lead == "A" else b].name

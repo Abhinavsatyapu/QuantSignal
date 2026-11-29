@@ -56,6 +56,8 @@ class LiveEngine:
         self.data, self.db, self.owner, self.log = data, data.db, owner, log
         self.ctx: dict = {}
         self.ctx_day = None
+        from .abpaper import ABPaper
+        self.ab = ABPaper(data, log=log)
 
     # ------------------------------------------------------------ lease
     def lease(self) -> bool:
@@ -299,6 +301,10 @@ def run_loop(engine: LiveEngine, minutes: float, stop=lambda: False):
                 closed_polls = 0 if s.get("market_open") else closed_polls + 1
             except Exception as e:
                 engine.log(f"live: error {e}")
+            try:
+                engine.ab.poll_all()          # Strategy A vs B forward paper runs
+            except Exception as e:
+                engine.log(f"ab-paper: error {e}")
         n = dt.datetime.now(NY)
         after_close = n.weekday() >= 5 or n.hour >= 16
         if closed_polls >= 3 and after_close and minutes < 600:

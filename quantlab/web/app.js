@@ -246,12 +246,15 @@
   };
 
   R.compare = async (p) => {
+    if (!p.y && !store.get('pair', null)) { try { const sc = await api('/api/scan/latest'); const t = (sc.accepted || [])[0]; if (t) { p.y = t.y; p.x = t.x; } } catch { } }
     view.innerHTML = `<h1>Strategy A vs B</h1><p class="sub">Both strategies run on the same stocks, dates, capital, costs, sizing rules and walk-forward folds. Parameters for each test window are chosen on the preceding training window only. The verdict uses out-of-sample risk-adjusted returns and a block-bootstrap significance test; if the evidence is weak, no winner is declared.</p>
       <form class="f card" id="cf"><label class="fld">Strategy A${stratSel('a', p.a || 'A')}</label><label class="fld">Strategy B${stratSel('b', p.b || 'B')}</label>${pairFields(p)}${dateFields(p)}${capField()}
       <label class="fld">Train / test sessions<span><input type="number" name="train_days" value="504" style="width:72px"> / <input type="number" name="test_days" value="126" style="width:64px"></span></label>
       <label class="fld">&nbsp;<span><input type="checkbox" name="optimise" checked> walk-forward optimise</span></label>${await costFields()}<button class="b">Run comparison</button></form><div id="st"></div><div id="out"></div>
+      <div class="card" style="margin-top:14px"><h2>Live paper trading — A vs B <span id="abmk" class="small dim" style="font-weight:400"></span></h2><div id="abp"><div class="status spin">Loading paper runs…</div></div></div>
       <div class="card" style="margin-top:14px"><h2>Previous comparisons</h2><div id="prev"></div></div>`;
-    const show = r => renderCompare($('#out'), r);
+    const show = r => { renderCompare($('#out'), r); paperOffer($('#out'), r); };
+    const gen = GEN; abLoop(gen);
     $('#cf').onsubmit = async e => { e.preventDefault(); const b = $('#cf button.b'); b.disabled = true; try { show(await job('/api/compare', formData($('#cf')), $('#st'))); prev(); } catch { } finally { b.disabled = false; } };
     const prev = async () => { const rs = await api('/api/runs?kind=compare&limit=20');
       $('#prev').innerHTML = rs.length ? `<table><tbody>${rs.map(r => `<tr class="click" data-id="${r.id}"><td>${esc(r.title)}</td><td>${esc(r.summary.label || '')}</td><td class="n">${num(r.summary.oos_sharpe_a)} / ${num(r.summary.oos_sharpe_b)}</td><td class="small dim">${ago(r.created_at)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted small">None yet.</div>';
@@ -269,7 +272,7 @@
       <h3>Market regimes</h3><ul>${x.regimes.map(l => `<li>${esc(l)}</li>`).join('') || '<li>n/a</li>'}</ul><h3>Weaknesses</h3><ul>${x.weaknesses.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
       <h3>Trade examples (best / worst)</h3><ul>${x.trade_examples.map(t => `<li>${t.entry} → ${t.exit}: ${t.symbols.map((s, i) => (t.side[i] > 0 ? 'long ' : 'short ') + s).join(' / ')}, ${t.days} sessions, ${usd(t.pnl)} (${pct(t.ret, 2)}), exit: ${esc(t.exit_reason)}</li>`).join('') || '<li>none</li>'}</ul>`;
     host.innerHTML = dataLine(r.data) + `<div class="verdict ${v.winner ? 'win' : 'none'}"><div class="t">${esc(v.label)}</div><ul class="small" style="margin:6px 0 0;padding-left:18px">${v.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>
-      <div class="small dim" style="margin-top:6px">OOS Sharpe A ${num(v.oos_sharpe_A)} · B ${num(v.oos_sharpe_B)} · bootstrap p ${num(v.p_value_lead_beats_other, 3)}</div></div>
+      <div class="small dim" style="margin-top:6px">OOS Sharpe A ${num(v.oos_sharpe_A)} · B ${num(v.oos_sharpe_B)} · bootstrap p ${num(v.p_value_lead_beats_other, 3)}${(oA && oA.note) ? ' · ' + esc(oA.note) : ''}</div></div>
       <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Out-of-sample (walk-forward)</h2>${metricsTable([{ label: 'A · ' + r.a, m: oA.metrics }, { label: 'B · ' + r.b, m: oB.metrics }])}</div>
       <div class="card"><h2>Full period (fixed parameters)</h2>${metricsTable([{ label: 'A · ' + r.a, m: A.metrics }, { label: 'B · ' + r.b, m: B.metrics }])}</div>
       <div class="card"><h2>Out-of-sample equity</h2><div id="ce"></div></div><div class="card"><h2>Out-of-sample drawdown</h2><div id="cd"></div></div>
@@ -293,6 +296,71 @@
     else $('#td').innerHTML = '<div class="muted small">No closed trades.</div>'; void ha;
     const ks = ['0x', '1x', '2x', '3x'];
     Charts.bars($('#cs'), { labels: ks.map(k => k + ' costs'), values: ks.map(k => [r.cost_sensitivity.A[k]?.sharpe, r.cost_sensitivity.B[k]?.sharpe]), colors: [C().a, C().b], legend: [{ name: 'A · ' + r.a, color: C().a }, { name: 'B · ' + r.b, color: C().b }], fmt: v => (+v).toFixed(2), yfmt: v => v.toFixed(1) });
+  }
+
+  // ---------------------------------------------------------- forward paper trading of a comparison
+  function paperOffer(host, r) {
+    const pp = r.paper_params || {};
+    const act = r.activity || {};
+    const box = document.createElement('div'); box.className = 'card'; box.style.marginTop = '14px';
+    box.innerHTML = `<h2>Paper-trade this comparison</h2><p class="small dim">Runs A (${esc(r.a)}) and B (${esc(r.b)}) forward on ${esc(r.pair[0])}/${esc(r.pair[1])}, each with its own paper account, using the parameters walk-forward chose for its latest fold. Signals come from each daily close; orders fill at the next live quote while the US market is open (buy at ask, sell at bid). Commissions, slippage and short borrow are charged. Paper only — nothing goes to a broker.</p>
+      ${['A', 'B'].map(k => act[k] && act[k].explain ? `<div class="status">${k}: ${esc(act[k].explain)}</div>` : '').join('')}
+      <div class="small mono dim" style="margin:6px 0">A: ${esc(JSON.stringify(pp.A || {}))}<br>B: ${esc(JSON.stringify(pp.B || {}))}</div>
+      <form class="f" id="abf"><label class="fld">Capital per strategy (USD)<input type="number" name="capital" value="${esc(r.capital || 100000)}" min="1000" step="1000"></label><button class="b">Start paper trading</button></form><div id="abst"></div>`;
+    host.appendChild(box);
+    $('#abf', box).onsubmit = async e => { e.preventDefault(); const btn = $('#abf button', box); btn.disabled = true;
+      try { await api('/api/abpaper/start', { method: 'POST', body: { a: r.a, b: r.b, y: r.pair[0], x: r.pair[1], capital: +$('#abf [name=capital]', box).value, params_a: pp.A, params_b: pp.B, source: 'compare ' + (r.start || '') + '→' + (r.end || '') } });
+        $('#abst', box).innerHTML = '<div class="status">Started — see "Live paper trading" below.</div>'; await abDraw(); $('#abp').scrollIntoView({ behavior: 'smooth' }); }
+      catch (err) { $('#abst', box).innerHTML = `<div class="status err">${esc(err.message)}</div>`; } finally { btn.disabled = false; } };
+  }
+  const usd2 = v => v == null ? '—' : (v < 0 ? '−' : v > 0 ? '+' : '') + '$' + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pnlc = v => `<span style="color:${v > 0 ? 'var(--good)' : v < 0 ? 'var(--bad)' : 'inherit'}">${usd2(v)}</span>`;
+  async function abLoop(gen) { await abDraw().catch(e => { const h = $('#abp'); if (h) h.innerHTML = `<div class="status err">${esc(e.message)}</div>`; });
+    setTimeout(() => { if (gen === GEN && $('#abp')) abLoop(gen); }, 20000); }
+  async function abDraw() {
+    const host = $('#abp'); if (!host) return;
+    const d = await api('/api/abpaper');
+    $('#abmk').textContent = `· US market ${d.market_open ? 'open — marks use live quotes' : 'closed — marks use the last close; new orders fill at the next open (9:30 ET / 8:00 PM IST)'} · refreshes every 20 s`;
+    if (!d.runs.length) { host.innerHTML = '<div class="muted small">No paper runs yet. Run a comparison above, then press "Start paper trading".</div>'; return; }
+    host.innerHTML = d.runs.map(r => {
+      const sa = STRATS.find(s => s.key === r.a), sb = STRATS.find(s => s.key === r.b);
+      const books = [['A', r.a, sa], ['B', r.b, sb]].map(([lab, k, st]) => ({ lab, k, name: st ? st.name : k, b: r.books[lab] }));
+      const marks = Object.entries(r.marks || {}).map(([s, m]) => `<span class="small">${esc(s)} <b class="mono">$${num(m.price)}</b> ${pill(m.status === 'last close' ? 'historical' : m.status, m.status === 'last close' ? 'close' : (m.source || ''))}</span>`).join(' &nbsp; ');
+      const lead = books[0].b.pnl == null || books[1].b.pnl == null ? '' : books[0].b.pnl === books[1].b.pnl ? 'level' : (books[0].b.pnl > books[1].b.pnl ? 'A' : 'B') + ' leading by ' + usd2(Math.abs(books[0].b.pnl - books[1].b.pnl)).replace('+', '');
+      return `<div class="abrun" style="border-top:1px solid var(--line);padding:12px 0" data-id="${r.id}">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><b>${esc(r.a)} vs ${esc(r.b)} on ${esc(r.y)}/${esc(r.x)}</b>
+          <span class="pill ${r.status === 'active' ? 'good' : r.status === 'stopping' ? 'warn' : ''}">${esc(r.status)}</span>
+          <span class="small dim">since ${esc(r.created_ny)} · capital ${usd(r.capital)} each · last update ${esc(r.last_poll || '—')}${lead ? ' · <b>' + esc(lead) + '</b>' : ''}</span>
+          <span style="flex:1"></span>${r.status === 'active' ? `<button class="b2 abstop">Stop &amp; close positions</button>` : ''}${r.status === 'stopped' ? `<button class="b2 abdel">Delete</button>` : ''}</div>
+        <div style="margin:6px 0">${marks}</div>
+        <div class="grid g2">${books.map(({ lab, k, name, b }) => {
+          const legs = Object.keys(b.qty).map(s => `<tr><td>${esc(s)}</td><td class="n">${b.qty[s] ? (b.qty[s] > 0 ? 'long ' : 'short ') + num(Math.abs(b.qty[s]), 2) : 'flat'}</td><td class="n">${b.qty[s] ? '$' + num(b.avg[s]) : '—'}</td><td class="n">${b.qty[s] ? pnlc(b.qty[s] * ((r.marks[s] || {}).price - b.avg[s])) : '—'}</td></tr>`).join('');
+          const pend = b.pending ? `<div class="status small"><span class="pill warn">pending</span> ${esc(b.pending.reason)} · signal ${esc(b.pending.signal_date)} · ${d.market_open ? 'filling at the next quote' : 'fills at the next US open'}</div>` : '';
+          return `<div class="card" style="box-shadow:inset 3px 0 0 ${lab === 'A' ? C().a : C().b}"><h3 style="margin:0 0 6px">${lab} · ${esc(k)} ${esc(name)}</h3>
+            <div class="grid g3"><div class="kpi"><div class="l">Equity</div><div class="v" style="font-size:18px">${usd(b.equity_now)}</div><div class="s">${pct(b.ret, 2)} total</div></div>
+              <div class="kpi"><div class="l">Total P&amp;L</div><div class="v" style="font-size:18px">${pnlc(b.pnl)}</div><div class="s">realized ${usd2(b.realized)}</div></div>
+              <div class="kpi"><div class="l">Unrealized</div><div class="v" style="font-size:18px">${pnlc(b.unrealized)}</div><div class="s">fees ${usd2(-b.fees)} · borrow ${usd2(-b.borrow)}</div></div></div>
+            <table style="margin-top:8px"><thead><tr><th>Leg</th><th class="n">Position</th><th class="n">Avg cost</th><th class="n">Unrealized</th></tr></thead><tbody>${legs}</tbody></table>
+            ${pend}<div class="small dim" style="margin-top:6px">Last signal: close ${esc(b.signal_date || '—')}${b.last_signal ? ' · target ' + Object.entries(b.last_signal.w).map(([s, w]) => `${esc(s)} ${(w * 100).toFixed(0)}%`).join(', ') + (Object.keys(b.last_signal.diag || {}).length ? ' · ' + Object.entries(b.last_signal.diag).map(([n, v]) => `${esc(n)} ${esc(v)}`).join(', ') : '') : ''} · ${b.trades.length} order(s) filled</div></div>`; }).join('')}</div>
+        <div class="grid g2" style="margin-top:10px"><div class="card"><h3 style="margin:0 0 6px">Equity — A vs B</h3><div class="abeq"></div></div>
+          <div class="card"><h3 style="margin:0 0 6px">Paper order fills</h3><div class="scroll" style="max-height:260px">${abFills(books)}</div></div></div>
+        ${(r.events || []).filter(e => /error/.test(e)).slice(-2).map(e => `<div class="status err small">${esc(e)}</div>`).join('')}</div>`; }).join('');
+    d.runs.forEach(r => {
+      const el = host.querySelector(`.abrun[data-id="${r.id}"]`); if (!el) return;
+      const A = r.books.A.equity || [], B = r.books.B.equity || [];
+      const labels = [...new Set([...A.map(x => x[0]), ...B.map(x => x[0])])].sort();
+      const al = s => { const m = new Map(s.map(x => [x[0], x[1]])); let last = null; return labels.map(l => (m.has(l) ? (last = m.get(l)) : last)); };
+      if (labels.length > 1) Charts.line($('.abeq', el), { dates: labels, series: [{ name: 'A · ' + r.a, values: al(A), color: C().a }, { name: 'B · ' + r.b, values: al(B), color: C().b }], fmt: v => '$' + Math.round(v).toLocaleString() });
+      else $('.abeq', el).innerHTML = '<div class="muted small">The curve builds with each update (every minute while the market is open, once per close otherwise).</div>';
+      const st = $('.abstop', el); if (st) st.onclick = async () => { if (!confirm('Close both paper books for this run?')) return; st.disabled = true; await api(`/api/abpaper/${r.id}/stop`, { method: 'POST' }); abDraw(); };
+      const dl = $('.abdel', el); if (dl) dl.onclick = async () => { await api(`/api/abpaper/${r.id}`, { method: 'DELETE' }); abDraw(); };
+    });
+  }
+  function abFills(books) {
+    const rows = books.flatMap(({ lab, k, b }) => (b.trades || []).map(t => ({ ...t, lab, k }))).sort((a, b) => b.ts - a.ts);
+    if (!rows.length) return '<div class="muted small">No fills yet.</div>';
+    return `<table><thead><tr><th>Time</th><th>Strat</th><th>Action</th><th>Fills</th><th class="n">Realized</th></tr></thead><tbody>${rows.map(t => `<tr><td class="mono small">${esc(t.time)}</td><td>${t.lab} · ${esc(t.k)}</td><td class="small">${esc(t.action)}</td>
+      <td class="small">${t.fills.map(f => `${f.side} ${num(Math.abs(f.qty), 2)} ${esc(f.symbol)} @ $${num(f.price)} <span class="dim">(${esc(f.fill)}, ${esc(f.quote)})</span>`).join('<br>')}</td><td class="n">${pnlc(t.realized)}</td></tr>`).join('')}</tbody></table>`;
   }
 
   R.optimize = async (p) => {
