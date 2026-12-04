@@ -1,20 +1,59 @@
 # Deploying to Render (always-on web service)
 
-Current setup: **Free** web service in `singapore`, Docker runtime, auto-deploy from `main`.
-* Free instances spin down after about 15 minutes without inbound traffic. `.github/workflows/keepalive.yml` pings
-  `/health` every 10 minutes to keep the engine awake. GitHub cron can be delayed, so a short sleep is still
-  possible; a paid Starter plan is truly always-on.
-* Free has **no persistent disk**, so `DATA_DIR=/tmp/data` is ephemeral. SQLite history and UI-edited settings
-  reset on every deploy or restart, and settings re-seed from `config.json` plus env vars. The kill switch also resets
-  to OFF. For durable state, upgrade to Starter, add a disk at `/var/data` and set `DATA_DIR=/var/data`.
-* Free gives 750 instance-hours/month, enough for one always-awake service.
-Run exactly **one instance**: SQLite plus a single execution engine. Never run the local pm2 copy at the same time.
+Current blueprint: **Starter** web service in `singapore`, Docker runtime, auto-deploy from `main` after CI, plus a
+Starter worker and a 5-minute cron for the Contango Shield paper strategy. Starter is billed. Syncing this blueprint changes a
+previously Free service onto Starter and attaches a 1 GB disk at `/var/data`.
+
+* Free instances spin down after about 15 minutes without inbound traffic. Contango Shield does not use an in-process timer in
+  that process. The worker pings `/health` every 5 minutes anyway, which also keeps a Free instance from sleeping,
+  but a cold start looks like a failed health check and can cause a restart loop. Use Starter for the web service.
+* `.github/workflows/keepalive.yml` still pings `/health` as a backup. GitHub cron is often late.
+* The disk holds SQLite for the rest of the app. Contango Shield paper trades, heartbeats, and settings are written to
+  **Postgres** (`DATABASE_URL`) so the web service and the worker share them. The cron service cannot mount a disk.
+* Run exactly **one** web instance: SQLite plus a single execution engine. Never run the local pm2 copy at the same time.
+
+## Contango Shield (weekly SPY put spread, paper only)
+
+The page is `/contango-shield` (`/box` redirects there). It does not place orders. Friday evaluation (15:25–16:00 America/New_York) and expiry
+settlement run inside `server/box-worker.js` every 5 minutes, and again from the cron `quantsignal-contango-shield-heartbeat`
+(`*/5 * * * *`) when the worker lock is stale. Both jobs are idempotent: a week is logged once, and an expired
+open spread is settled once. If the process was down at 15:30 ET and comes back before 16:00 ET, that check-in
+still opens the paper spread. After the close it logs the week as missed and does not open. Every check-in settles
+any open paper position whose expiry Friday is already at or past 16:00 ET. Rows live in `contango_shield_weeks`, `contango_shield_heartbeats`, `contango_shield_settings`, and `contango_shield_meta`.
+
+`/health` stays the process liveness check and adds a `contangoShield` object (level, last heartbeat, last error).
+The Contango Shield page shows that heartbeat in green (under 8 minutes and healthy), amber (late, a failed web ping, or a stale gap),
+or red (no row, database down, or older than 15 minutes).
+
+After three failed web `/health` pings (about 15 minutes) the heartbeat asks Render to restart the web service,
+then waits 30 minutes before trying again. Set **one** of:
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL` | web, worker, cron | Same Postgres string. Required. Without it the worker and cron exit and the page says the book is local-only. |
+| `BOX_HEALTH_URL` | worker, cron | Web `/health` to ping. Blueprint default is `https://quantsignal-xnrq.onrender.com/health` because that host returns this app's JSON health. `https://quantsignal-portal.onrender.com/health` currently returns plain `ok` from a different sign-in page — point this at the service that actually runs this repo. |
+| `RENDER_DEPLOY_HOOK_URL` | worker, cron | Deploy hook for the **web** service. Used first. |
+| `RENDER_API_KEY` | worker, cron | Render API key. Used only if the hook is unset. |
+| `RENDER_SERVICE_ID` | worker, cron | Web service id (`srv-…`) for `POST /v1/services/{id}/restart`. |
+| `BOX_HEALTH_FAILS` | worker, cron | Consecutive failed pings before a restart. Default `3`. |
+| `BOX_RESTART_COOLDOWN_MS` | worker, cron | Minimum time between restarts. Default 30 minutes. |
+| `BOX_ALERT_WEBHOOK_URL` | worker, cron | Optional. POST `{"text":"…"}` on a failure/recovery transition (Slack incoming webhooks). |
+| `BOX_TELEGRAM_BOT_TOKEN`, `BOX_TELEGRAM_CHAT_ID` | worker, cron | Optional Telegram alert, same transitions. |
+| `PG_DRIVER` | any | Set to `neon-serverless` if the host blocks Postgres port 5432. |
+| `BOX_HEARTBEAT_MS` | worker | Loop interval. Default 300000. |
+
+Create the worker and cron by syncing the blueprint (Render → Blueprint → Manual sync), then paste `DATABASE_URL`
+and the restart secret onto **both** new services. Suspend either the worker or the cron in the dashboard if you
+only want one of them; keep at least the worker so a sleeping cron cannot miss Friday. Option quotes use Alpaca
+when `ALPACA_KEY_ID` / `ALPACA_SECRET_KEY` are set, otherwise the public Cboe delayed chain, then Yahoo, then the
+flat-VIX model.
 
 ## Option A: Blueprint (recommended)
 1. Push this repo to GitHub. `.env`, `data/`, `logs/`, `node_modules/` and `original/` are git-ignored.
 2. In Render, go to **New → Blueprint**, pick the repo, and Render reads `render.yaml`. That creates:
-   * a Docker web service `quantsignal` on plan `free`, health check `/health`, with ephemeral `DATA_DIR=/tmp/data`
-   * env vars; `WEBHOOK_SECRET` and `ADMIN_TOKEN` are auto-generated
+   * a Docker web service `quantsignal` on plan `starter`, health check `/health`, disk at `/var/data`
+   * a worker `quantsignal-contango-shield-worker` and a cron `quantsignal-contango-shield-heartbeat` (`*/5 * * * *`)
+   * env vars; `WEBHOOK_SECRET` and `ADMIN_TOKEN` are auto-generated. `DATABASE_URL` is entered by you and must be copied onto the worker and the cron.
 3. Fill in the `sync: false` secrets in the dashboard: `HL_TESTNET_PRIVATE_KEY` and `HL_ACCOUNT_ADDRESS`.
 4. Deploy. Then open `https://<service>.onrender.com/health`, then `/autotrader`, and unlock with `ADMIN_TOKEN`
    (Render dashboard → Environment).

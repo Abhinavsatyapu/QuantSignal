@@ -1,0 +1,544 @@
+'use strict';
+// Contango Shield paper book: Friday SPY put-spread decision, expiry settlement, and the 5-minute heartbeat.
+// No broker client is imported and no order is sent. The worker and the Render cron call runHeartbeat;
+// the web process only catch-up once at startup and serves the page.
+
+const express = require('express');
+const log = require('./log');
+const math = require('./box-math');
+const market = require('./box-market');
+const backtest = require('./box-backtest');
+const { openSqliteStore, openPostgresStore } = require('./box-store');
+const { plainError } = require('./alpaca');
+
+const LOCK_TTL_MS = 5.5 * 60 * 1000;
+const HEALTH_URL_DEFAULT = 'https://quantsignal-xnrq.onrender.com/health';
+const SCHEDULER = {
+  name: 'Contango Shield',
+  paperOnly: true,
+  heartbeat: 'Every 5 minutes from the always-on worker, with a Render cron (*/5 * * * *) as a watchdog. A single-flight lock keeps the two from double-logging a week.',
+  evaluation: 'Friday 15:25–16:00 America/New_York. A restart inside that window still evaluates. After 16:00 ET the week is logged as missed and no spread is opened.',
+  settlement: 'The next Friday at or after 16:00 ET. Every check-in settles an open paper position whose expiry has passed, using that Friday’s SPY close.',
+};
+
+let deps = {};
+let storePromise = null;
+let liveCache = null;
+
+function setDepsForTest(next) {
+  deps = next || {};
+  storePromise = null;
+  liveCache = null;
+  healthCache = { at: 0, data: null };
+}
+
+function getStore() {
+  if (deps.store) return Promise.resolve(deps.store);
+  if (!storePromise) {
+    storePromise = process.env.DATABASE_URL ? openPostgresStore() : Promise.resolve(openSqliteStore());
+  }
+  return storePromise;
+}
+
+async function closeStore() {
+  try {
+    const s = await getStore();
+    if (s.close) await s.close();
+  } catch { /* already closed */ }
+  storePromise = null;
+}
+
+function nowDate() {
+  return deps.now ? deps.now() : new Date();
+}
+
+async function snapshot() {
+  if (deps.market && deps.market.snapshot) return deps.market.snapshot(nowDate());
+  return market.loadSnapshot(nowDate());
+}
+
+async function creditFor(snap, strike, expiry) {
+  if (deps.market && deps.market.credit) return deps.market.credit({ ...snap, ...strike, expiry });
+  return market.loadCredit({ spy: snap.spy, vix: snap.vix, shortK: strike.shortK, longK: strike.longK, expiry });
+}
+
+async function settleSpot(expiry, snap) {
+  if (deps.market && deps.market.closeOn) return deps.market.closeOn(expiry);
+  const fromBars = math.closeOn(snap && snap.bars, expiry);
+  if (fromBars != null) return fromBars;
+  const fresh = await market.loadSnapshot(nowDate());
+  return math.closeOn(fresh.bars, expiry) || (fresh.asOfDate === expiry ? fresh.spy : null);
+}
+
+function buildProposal(snap, settings, week) {
+  const g = math.gates(snap);
+  const strike = math.strikes(snap.spy, snap.vix);
+  const expiry = math.expiryFor(week);
+  return { gates: g, strike, expiry, week };
+}
+
+function attachCredit(proposal, settings, credit) {
+  const { shortK, longK, width, sigma } = proposal.strike;
+  const value = credit && Number(credit.value);
+  const usable = Number.isFinite(value) && value > 0 && value < width && shortK > 1 && longK > 0;
+  const views = usable ? math.sizingViews({ account: settings.account, riskPct: settings.riskPct, shortK, width, credit: value }) : [];
+  const sized = views.find((v) => v.configured) || null;
+  const n = sized ? sized.lots : 0;
+  let action = 'open';
+  let reason = null;
+  if (!proposal.gates.all) { action = 'skip'; reason = proposal.gates.failures.join('; '); }
+  else if (!usable) { action = 'skip'; reason = 'No positive credit inside the spread width'; }
+  else if (n < 1) { action = 'skip'; reason = 'Risk budget covers less than 1 lot'; }
+  const econ = math.economics({ shortK, width, credit: usable ? value : 0, n: Math.max(n, 0) });
+  const table = usable ? math.payoffTable({ shortK, longK, credit: value, n: Math.max(n, 1), spot: proposal.spot || 0 }) : [];
+  return {
+    ...proposal,
+    action,
+    reason,
+    sigma,
+    shortK, longK, width,
+    credit: usable ? value : null,
+    creditSource: credit ? credit.source : null,
+    quotes: credit ? { short: credit.short || null, long: credit.long || null, errors: credit.errors || [] } : null,
+    lots: n,
+    economics: econ,
+    views,
+    payoff: table,
+  };
+}
+
+async function propose(settings) {
+  const snap = await snapshot();
+  const week = math.entryFriday(nowDate());
+  const base = buildProposal(snap, settings, week);
+  base.spot = snap.spy;
+  base.snap = publicSnap(snap);
+  if (!snap.complete) {
+    return { ...base, action: 'unavailable', reason: (snap.warnings && snap.warnings.join('; ')) || 'Market data incomplete', credit: null, lots: 0, views: [], payoff: [] };
+  }
+  const cred = await creditFor(snap, base.strike, base.expiry);
+  return { ...attachCredit(base, settings, cred), snap: publicSnap(snap) };
+}
+
+function publicSnap(snap) {
+  return {
+    asOf: snap.asOf, asOfDate: snap.asOfDate, spy: snap.spy, sma200: snap.sma200, spyDate: snap.spyDate,
+    vix: snap.vix, vixDate: snap.vixDate, vix3m: snap.vix3m, vix3mDate: snap.vix3mDate,
+    sources: snap.sources, warnings: snap.warnings || [], complete: !!snap.complete,
+  };
+}
+
+function decisionPayload(proposal, extra) {
+  return {
+    action: proposal.action,
+    reason: proposal.reason,
+    gates: proposal.gates,
+    snap: proposal.snap,
+    expiry: proposal.expiry,
+    sigma: proposal.sigma,
+    shortK: proposal.shortK,
+    longK: proposal.longK,
+    width: proposal.width,
+    credit: proposal.credit,
+    creditSource: proposal.creditSource,
+    quotes: proposal.quotes,
+    lots: proposal.lots,
+    account: extra.account,
+    riskPct: extra.riskPct,
+    economics: proposal.economics,
+    views: proposal.views,
+    manual: !!extra.manual,
+    ...extra.fields,
+  };
+}
+
+async function evaluateNow({ manual = false } = {}) {
+  const store = await getStore();
+  const now = nowDate();
+  const week = math.entryFriday(now);
+  const existing = await store.getWeek(week);
+  const settings = await store.getSettings();
+  if (existing) {
+    return { logged: false, alreadyLogged: true, week: existing, proposal: null };
+  }
+  const allowed = manual ? math.fridayBeforeClose(now) : math.inEvalWindow(now);
+  let proposal;
+  try { proposal = await propose(settings); }
+  catch (e) {
+    log.error('box.evaluate_failed', { week, error: e.message });
+    if (manual) return { logged: false, error: e.message };
+    throw e;
+  }
+  if (!allowed) {
+    const et = math.etParts(now);
+    const reason = et.weekday === 'Fri' ? 'After the Friday close. Nothing was opened.' : 'Not a Friday session. Preview only, nothing logged.';
+    return { logged: false, reason, proposal };
+  }
+  if (proposal.action === 'unavailable') {
+    const err = new Error(proposal.reason || 'Market data incomplete');
+    log.error('box.evaluate_incomplete', { week, error: err.message });
+    if (manual) return { logged: false, error: err.message, proposal };
+    throw err;
+  }
+  const status = proposal.action === 'open' ? 'open' : 'skip';
+  const saved = await store.insertWeek({
+    week,
+    status,
+    reason: proposal.reason,
+    payload: decisionPayload(proposal, { account: settings.account, riskPct: settings.riskPct, manual }),
+  });
+  if (!saved.inserted) return { logged: false, alreadyLogged: true, week: saved.row, proposal };
+  log.info(status === 'open' ? 'box.open' : 'box.skip', { week, reason: proposal.reason, lots: proposal.lots, creditSource: proposal.creditSource });
+  return { logged: true, alreadyLogged: false, week: saved.row, proposal };
+}
+
+async function settleDue() {
+  const store = await getStore();
+  const now = nowDate();
+  const et = math.etParts(now);
+  const weeks = await store.listWeeks();
+  const open = weeks.filter((w) => w.status === 'open');
+  const settled = [];
+  for (const row of open) {
+    const expiry = row.payload && row.payload.expiry;
+    if (!expiry) continue;
+    const due = et.ymd > expiry || (et.ymd === expiry && et.minutes >= math.EVAL_END_MIN);
+    if (!due) continue;
+    const spot = await settleSpot(expiry, null);
+    if (!Number.isFinite(spot)) {
+      log.error('box.settle_no_close', { week: row.week, expiry });
+      throw new Error('SPY close for ' + expiry + ' is unavailable; settlement will retry');
+    }
+    const pnl = math.settlementPnl({
+      shortK: row.payload.shortK, width: row.payload.width, credit: row.payload.credit, spot, n: row.payload.lots,
+    });
+    const payload = { ...row.payload, settle: { ...pnl, settledAt: now.toISOString() } };
+    const updated = await store.updateOpen(row.week, 'closed', null, payload);
+    if (updated.changes > 0) {
+      log.info('box.settle', { week: row.week, expiry, spot, pnl: pnl.pnl });
+      settled.push(updated.row);
+    }
+  }
+  return settled;
+}
+
+async function markMissed() {
+  const store = await getStore();
+  const now = nowDate();
+  const fri = math.closedFriday(now);
+  if (!fri) return null;
+  const existing = await store.getWeek(fri);
+  if (existing) return null;
+  const saved = await store.insertWeek({
+    week: fri,
+    status: 'skip',
+    reason: 'Friday window passed with no logged decision',
+    payload: { action: 'skip', reason: 'Friday window passed with no logged decision', missed: true },
+  });
+  if (saved.inserted) log.warn('box.window_missed', { week: fri });
+  return saved.inserted ? saved.row : null;
+}
+
+async function catchUp({ reason = 'catchup' } = {}) {
+  const settled = await settleDue();
+  let evaluation = null;
+  let evalError = null;
+  if (math.inEvalWindow(nowDate())) {
+    try { evaluation = await evaluateNow({ manual: false }); }
+    catch (e) { evalError = e.message; log.error('box.catchup_eval_failed', { reason, error: e.message }); }
+  }
+  const missed = evalError ? null : await markMissed();
+  if (evalError) {
+    const err = new Error(evalError);
+    err.partial = { settled, evaluation, missed, reason };
+    throw err;
+  }
+  return { settled, evaluation, missed, reason };
+}
+
+function healthUrl() {
+  return process.env.BOX_HEALTH_URL || HEALTH_URL_DEFAULT;
+}
+
+async function defaultPing() {
+  const url = healthUrl();
+  const t0 = Date.now();
+  let last = 'no attempt';
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(100000), headers: { 'User-Agent': 'QuantSignal-box-heartbeat' } });
+      if (r.ok) return { ok: true, status: r.status, ms: Date.now() - t0 };
+      last = 'HTTP ' + r.status;
+    } catch (e) { last = e.name === 'TimeoutError' ? 'timeout' : e.message; }
+    if (i === 0) await new Promise((r) => setTimeout(r, 3000));
+  }
+  log.error('box.health_ping_failed', { error: last });
+  return { ok: false, error: last, ms: Date.now() - t0 };
+}
+
+function restartConfigured() {
+  return !!(process.env.RENDER_DEPLOY_HOOK_URL || (process.env.RENDER_API_KEY && process.env.RENDER_SERVICE_ID));
+}
+
+async function triggerRestart() {
+  if (deps.restart) return deps.restart();
+  const hook = process.env.RENDER_DEPLOY_HOOK_URL;
+  if (hook) {
+    let r = await fetch(hook, { method: 'POST', signal: AbortSignal.timeout(20000) });
+    if (r.status === 405) r = await fetch(hook, { method: 'GET', signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('deploy hook HTTP ' + r.status);
+    return { triggered: true, via: 'deploy-hook' };
+  }
+  const id = process.env.RENDER_SERVICE_ID;
+  const r = await fetch('https://api.render.com/v1/services/' + encodeURIComponent(id) + '/restart', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + process.env.RENDER_API_KEY, Accept: 'application/json' },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error('render restart HTTP ' + r.status);
+  return { triggered: true, via: 'render-api' };
+}
+
+async function sendAlert(text) {
+  const jobs = [];
+  const url = process.env.BOX_ALERT_WEBHOOK_URL;
+  if (url) {
+    jobs.push(fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }), signal: AbortSignal.timeout(15000),
+    }).then((r) => { if (!r.ok) throw new Error('webhook HTTP ' + r.status); }));
+  }
+  const token = process.env.BOX_TELEGRAM_BOT_TOKEN;
+  const chat = process.env.BOX_TELEGRAM_CHAT_ID;
+  if (token && chat) {
+    jobs.push(fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text }), signal: AbortSignal.timeout(15000),
+    }).then((r) => { if (!r.ok) throw new Error('telegram HTTP ' + r.status); }));
+  }
+  if (!jobs.length) return;
+  const results = await Promise.allSettled(jobs);
+  for (const r of results) if (r.status === 'rejected') log.error('box.alert_failed', { error: r.reason && r.reason.message });
+}
+
+async function runHeartbeat({ owner = 'manual' } = {}) {
+  const store = await getStore();
+  const locked = await store.acquireLock(owner, LOCK_TTL_MS);
+  if (!locked) {
+    log.info('box.heartbeat_skip', { owner, reason: 'lock held' });
+    return { skipped: true, code: 0 };
+  }
+  const now = Date.now();
+  let dbOk = false, dbError = null;
+  try { await store.ping(); dbOk = true; }
+  catch (e) { dbError = e.message; log.error('box.db_unavailable', { owner, error: e.message }); }
+
+  const ping = deps.ping || defaultPing;
+  const health = await ping();
+  let catchup = null, catchupError = null;
+  if (dbOk) {
+    try { catchup = await catchUp({ reason: 'heartbeat:' + owner }); }
+    catch (e) {
+      catchupError = e.message;
+      catchup = e.partial || null;
+      log.error('box.catchup_failed', { owner, error: e.message });
+    }
+  }
+  const recent = dbOk ? await store.recentHeartbeats(10) : [];
+  const prev = recent[0];
+  const staleGap = !!(prev && now - Number(prev.ts) > 10 * 60 * 1000);
+  const fails = math.consecutiveHealthFails(recent, health.ok);
+  const lastRestart = dbOk ? await store.getMeta('last_restart') : null;
+  const decision = math.shouldRestart({
+    consecutiveFails: fails,
+    lastRestartAt: lastRestart && lastRestart.at,
+    now,
+    threshold: Number(process.env.BOX_HEALTH_FAILS || 3),
+    cooldownMs: Number(process.env.BOX_RESTART_COOLDOWN_MS || 30 * 60 * 1000),
+    configured: restartConfigured() || !!deps.restart,
+  });
+  let restart = { triggered: false, reason: decision.reason };
+  if (decision.trigger) {
+    try {
+      restart = { ...(await triggerRestart()), triggered: true };
+      if (dbOk) await store.setMeta('last_restart', { at: now, via: restart.via || 'injected' });
+      log.error('box.restart_triggered', { owner, fails, via: restart.via || 'injected' });
+    } catch (e) {
+      restart = { triggered: false, error: e.message, reason: 'restart-failed' };
+      log.error('box.restart_failed', { owner, error: e.message });
+    }
+  } else if (fails >= Number(process.env.BOX_HEALTH_FAILS || 3) && decision.reason === 'unconfigured') {
+    log.error('box.restart_unconfigured', { owner, fails, error: 'Web /health failed repeatedly. Set RENDER_DEPLOY_HOOK_URL or RENDER_API_KEY and RENDER_SERVICE_ID.' });
+  }
+
+  const error = [dbError, health.ok ? null : (health.error || 'health failed'), catchupError, restart.error].filter(Boolean).join('; ') || null;
+  const ok = dbOk && !catchupError;
+  if (dbOk) {
+    await store.addHeartbeat({
+      ts: now, owner, ok, healthOk: health.ok, healthMs: health.ms, dbOk, staleGap,
+      restartTriggered: !!restart.triggered, error, detail: {
+        settled: catchup && catchup.settled ? catchup.settled.length : 0,
+        evaluated: !!(catchup && catchup.evaluation && catchup.evaluation.logged),
+        missed: !!(catchup && catchup.missed),
+        healthStatus: health.status || null,
+      },
+    });
+    const sig = ok && health.ok ? 'ok' : 'bad';
+    const prevSig = await store.getMeta('alert_state');
+    const changed = (prevSig && prevSig.sig !== sig) || (!prevSig && sig === 'bad') || restart.triggered;
+    if (changed) {
+      const text = restart.triggered
+        ? 'QuantSignal Contango Shield: web /health failed ' + fails + ' times. A Render restart was requested.'
+        : (sig === 'bad'
+          ? 'QuantSignal Contango Shield heartbeat is degraded: ' + (error || 'check the Contango Shield page')
+          : 'QuantSignal Contango Shield heartbeat recovered.');
+      await sendAlert(text);
+      await store.setMeta('alert_state', { sig, at: now });
+    }
+    if (error) await store.setMeta('last_error', { at: now, message: error });
+    else await store.setMeta('last_error', null);
+  }
+  log.info('box.heartbeat', { owner, ok, healthOk: health.ok, dbOk, staleGap, fails, restart: restart.triggered });
+  const code = dbOk && health.ok && !catchupError ? 0 : 1;
+  return { skipped: false, code, ok, healthOk: health.ok, dbOk, staleGap, fails, restart, error };
+}
+
+function heartbeatView(last, recent, lastError) {
+  const now = Date.now();
+  let storedFails = 0;
+  for (const row of recent || []) {
+    const ok = row.health_ok !== 0 && row.health_ok !== false;
+    if (ok) break;
+    storedFails += 1;
+  }
+  const level = math.heartbeatLevel(last, now, { consecutiveHealthFails: storedFails });
+  return {
+    level,
+    lastAt: last ? new Date(Number(last.ts)).toISOString() : null,
+    ageMs: last ? now - Number(last.ts) : null,
+    owner: last ? last.owner : null,
+    healthOk: last ? last.health_ok !== 0 && last.health_ok !== false : null,
+    dbOk: last ? last.db_ok !== 0 && last.db_ok !== false : null,
+    staleGap: last ? !!last.stale_gap : null,
+    restartTriggered: last ? last.restart_triggered === 1 || last.restart_triggered === true : false,
+    error: (last && last.error) || (lastError && lastError.message) || null,
+    lastError,
+    consecutiveHealthFails: storedFails,
+  };
+}
+
+async function markToMarket(open, proposal) {
+  if (!open || !open.payload || !proposal || !proposal.snap) return null;
+  const p = open.payload;
+  const snap = proposal.snap;
+  let debit = null, source = null;
+  if (proposal.quotes && proposal.quotes.short && proposal.quotes.long && proposal.expiry === p.expiry) {
+    const s = proposal.quotes.short, l = proposal.quotes.long;
+    if (s.mid > 0 && l.mid > 0) { debit = s.mid - l.mid; source = 'chain-mid'; }
+  }
+  if (debit == null && snap.complete) {
+    const ms = Date.parse(p.expiry + 'T21:00:00Z') - Date.now();
+    const yearFrac = Math.max(ms / (365.25 * 86400000), 1 / 252 / 4);
+    debit = math.modelMarkDebit(snap.spy, snap.vix, p.shortK, p.longK, yearFrac);
+    source = 'model';
+  }
+  if (debit == null) return { error: 'No mark' };
+  const gross = (p.credit - debit) * 100 * (p.lots || 0);
+  return { debit, source, unrealized: gross - math.commissionFor(p.lots || 0), spot: snap.spy, asOf: snap.asOf };
+}
+
+async function dashboard({ fresh = false } = {}) {
+  const store = await getStore();
+  const settings = await store.getSettings();
+  const weeks = await store.listWeeks();
+  const last = await store.lastHeartbeat();
+  const recent = await store.recentHeartbeats(12);
+  const lastError = await store.getMeta('last_error');
+  let live = liveCache && liveCache.data;
+  if (fresh || !liveCache || Date.now() - liveCache.at > 45000) {
+    try {
+      live = await propose(settings);
+      liveCache = { at: Date.now(), data: live };
+    } catch (e) {
+      log.error('box.dashboard_live_failed', { error: e.message });
+      live = { error: e.message, gates: null };
+      liveCache = { at: Date.now(), data: live };
+    }
+  }
+  const open = weeks.find((w) => w.status === 'open') || null;
+  let mtm = null;
+  if (open && live && !live.error) {
+    try { mtm = await markToMarket(open, live); }
+    catch (e) { mtm = { error: e.message }; }
+  }
+  const nextSettle = open && open.payload && open.payload.expiry ? open.payload.expiry + ' 16:00 ET' : null;
+  return {
+    name: 'Contango Shield',
+    paperOnly: true,
+    riskNote: math.RISK_NOTE,
+    scheduler: SCHEDULER,
+    durable: store.durable(),
+    backend: store.backend(),
+    settings,
+    gates: live && live.gates,
+    proposal: live && live.error ? { error: live.error } : live,
+    open,
+    mtm,
+    weeks,
+    stats: math.paperStats(weeks),
+    backtest: backtest.load(),
+    heartbeat: heartbeatView(last, recent, lastError),
+    nextEvaluation: math.nextEvaluation(nowDate()),
+    nextSettlement: nextSettle,
+    serverTime: new Date().toISOString(),
+  };
+}
+
+async function saveSettings(body) {
+  const account = Number(body && body.account);
+  const riskPercent = Number(body && (body.riskPercent != null ? body.riskPercent : body.riskPct));
+  if (!(account >= 1000) || account > 1e9) { const e = new Error('Account must be between 1,000 and 1,000,000,000'); e.status = 400; throw e; }
+  if (!(riskPercent > 0) || riskPercent > 20) { const e = new Error('Risk percent must be between 0 and 20'); e.status = 400; throw e; }
+  const store = await getStore();
+  const saved = await store.saveSettings(account, riskPercent / 100);
+  liveCache = null;
+  log.info('box.settings', { account: saved.account, riskPct: saved.riskPct });
+  return { ...saved, riskPercent: saved.riskPct * 100 };
+}
+
+let healthCache = { at: 0, data: null };
+async function publicBoxHealth() {
+  if (!deps.store && healthCache.data && Date.now() - healthCache.at < 10000) return healthCache.data;
+  try {
+    const store = await getStore();
+    const last = await store.lastHeartbeat();
+    const recent = await store.recentHeartbeats(6);
+    const view = heartbeatView(last, recent, null);
+    const data = { name: 'Contango Shield', paper: true, durable: store.durable(), backend: store.backend(), level: view.level, lastHeartbeatAt: view.lastAt, lastError: view.error };
+    healthCache = { at: Date.now(), data };
+    return data;
+  } catch (e) {
+    return { name: 'Contango Shield', paper: true, durable: false, level: 'red', error: e.message };
+  }
+}
+
+function router() {
+  const r = express.Router();
+  const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+    if (!e.status) log.error('box.http', { path: req.path, error: e.message });
+    res.status(e.status || 500).json({ error: plainError(e) });
+  });
+  const mount = (base) => {
+    r.get(base, wrap(async (req, res) => res.json(await dashboard({ fresh: req.query.fresh === '1' }))));
+    r.post(base + '/evaluate', wrap(async (req, res) => res.json(await evaluateNow({ manual: true }))));
+    r.post(base + '/settings', wrap(async (req, res) => res.json(await saveSettings(req.body || {}))));
+  };
+  mount('/contango-shield');
+  mount('/box');
+  return r;
+}
+
+module.exports = {
+  router, catchUp, evaluateNow, runHeartbeat, dashboard, publicBoxHealth, saveSettings,
+  setDepsForTest, closeStore, getStore, SCHEDULER,
+};

@@ -1,0 +1,17 @@
+{
+  "name": "Weekly Put Spread (+VIX<VIX3M contango) | SPY",
+  "risk": "2% of equity (half of the 4% engine: summary.py ALLOC=0.5)",
+  "trades": 649,
+  "first": "2006-07-28",
+  "last": "2026-11-20",
+  "winRate": 0.9275808936825886,
+  "profitFactor": 1.9395330111247258,
+  "avgWinPct": 0.1462258293863347,
+  "avgLossPct": -0.9656629098582299,
+  "expectancyPct": 0.06570384056585002,
+  "maxDdPct": -4.538757116597447,
+  "cagrPct": 1.2559655142649673,
+  "totalReturnPct": 52.56768073997833,
+  "sharpe": 0.826864144169764,
+  "source": "hw_summary_half_alloc.json key 'Weekly Put Spread (+VIX<VIX3M contango) | SPY' full block. Equity curve on the page is compounded from trades_spy_contango.csv with each trade return scaled by 0.5 so it matches this 2% risk."
+}

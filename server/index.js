@@ -72,7 +72,15 @@ app.use((req, res, next) => {
 
 // ------------------------------------------------------------------ health
 app.get('/health', (req, res) => {
-  res.json(auth.publicHealth(Math.round(process.uptime())));
+  const body = auth.publicHealth(Math.round(process.uptime()));
+  const timer = setTimeout(() => { if (!res.headersSent) res.json({ ...body, contangoShield: { name: 'Contango Shield', paper: true, level: 'unknown' } }); }, 1500);
+  Promise.resolve().then(() => require('./box').publicBoxHealth()).then((contangoShield) => {
+    clearTimeout(timer);
+    if (!res.headersSent) res.json({ ...body, contangoShield });
+  }).catch(() => {
+    clearTimeout(timer);
+    if (!res.headersSent) res.json({ ...body, contangoShield: { name: 'Contango Shield', paper: true, level: 'red' } });
+  });
 });
 app.get('/api/health', (req, res) => {
   res.json(auth.publicHealth(Math.round(process.uptime())));
@@ -327,6 +335,7 @@ app.get('/api/stocks', wrap(async (req, res) => res.json(await stockCatalogue())
 app.get('/api/paper-background', (req, res) => res.status(404).json({ error: 'Server paper runner not enabled; paper trading runs in the browser.' }));
 app.use('/api', derivatives.router({ stockSymbols }));
 app.use('/api', require('./strategy').router({ stockSymbols }));
+app.use('/api', require('./box').router());
 app.all(/^\/api\/.*/, (req, res) => res.status(404).json({ error: 'Unknown API endpoint ' + req.path }));
 
 // ------------------------------------------------------------------ frontend
@@ -354,6 +363,8 @@ app.get('/builder', (req, res) => res.sendFile(path.join(PUB, 'builder.html')));
 app.get('/docs/four-leg-methodology.md', (req, res) => res.type('text/markdown; charset=utf-8').sendFile(path.join(__dirname, '..', 'docs', 'four-leg-methodology.md')));
 app.get('/sheet-lab', (req, res) => res.sendFile(path.join(PUB, 'sheet-lab.html')));
 app.get('/weekly', (req, res) => res.sendFile(path.join(PUB, 'weekly.html')));
+app.get('/contango-shield', (req, res) => res.sendFile(path.join(PUB, 'box.html')));
+app.get('/box', (req, res) => res.redirect(302, '/contango-shield'));
 // static assets: HTML revalidated every time (no stale UI after a deploy); JS/CSS/images cached 1 h with ETag revalidation
 app.use(express.static(PUB, { extensions: ['html'], index: false, etag: true, setHeaders: (res, file) => res.setHeader('Cache-Control', /\.html$/.test(file) ? 'no-cache' : /sheet-data\.js$/.test(file) ? 'public, max-age=86400' : 'public, max-age=3600, must-revalidate') }));
 // friendly 404 / 500 pages (JSON for API callers)
@@ -378,6 +389,11 @@ async function warmup() {
     if (bnWhales.start) bnWhales.start();
     else await bnWhales.refresh({ limit: 12 }).catch(() => {});
   } catch (e) { log.error('bnWhales.start_failed', { error: e.message }); }
+  if (process.env.NODE_ENV !== 'test') {
+    setTimeout(() => {
+      require('./box').catchUp({ reason: 'startup' }).catch((e) => log.error('box.startup_catchup_failed', { error: e.message }));
+    }, 8000).unref();
+  }
 }
 
 function startServer(opts = {}) {

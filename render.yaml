@@ -1,19 +1,24 @@
 # Render Blueprint: QuantSignal US-stock-perp Auto-Trader (Hyperliquid TESTNET by default)
+# Contango Shield (weekly SPY put spread) is paper-only. Its Friday decision does not run inside the web process.
+# The always-on worker loops every 5 minutes. The cron is a watchdog with the same job and a shared lock.
+# Both need DATABASE_URL (the web service's Neon/Postgres string). A free web instance sleeps; Starter does not.
 services:
   - type: web
     name: quantsignal
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: free               # free instances sleep after ~15 min idle -> .github/workflows/keepalive.yml pings /health
+    plan: starter            # free instances sleep after ~15 min. Contango Shield must stay reachable; Starter does not sleep.
     region: singapore
     numInstances: 1          # SQLite + one execution engine: never scale >1
     healthCheckPath: /health
-    autoDeployTrigger: checksPass   # deploy main only after GitHub CI (tests + Docker build) passes
-    # Free plan has no persistent disk: DATA_DIR is ephemeral. Strategy History / plans / model versions / settings are
-    # mirrored to Postgres when DATABASE_URL is set (Neon free tier) and restored on boot — see server/persist.js.
+    autoDeployTrigger: checksPass
+    disk:
+      name: quantsignal-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: DATA_DIR
-        value: /tmp/data
+        value: /var/data
       - key: NETWORK
         value: testnet
       - key: HOST
@@ -23,14 +28,79 @@ services:
       - key: ADMIN_TOKEN
         generateValue: true
       - key: HL_TESTNET_PRIVATE_KEY
-        sync: false          # set in the Render dashboard (secret)
+        sync: false
       - key: HL_ACCOUNT_ADDRESS
         sync: false
       - key: ALPACA_KEY_ID
-        sync: false          # secret, set in the Render dashboard
+        sync: false
       - key: ALPACA_SECRET_KEY
-        sync: false          # secret, set in the Render dashboard
+        sync: false
       - key: DATABASE_URL
-        sync: false          # Neon pooled connection string (secret, set in the dashboard / via API)
+        sync: false          # Neon pooled connection string. Contango Shield paper trades live here too.
       - key: ALPACA_OPTIONS_FEED
         value: indicative
+
+  # 5-minute Contango Shield heartbeat: ping /health, check Postgres, catch up Friday eval + expiry settlement.
+  - type: worker
+    name: quantsignal-contango-shield-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node server/box-worker.js
+    plan: starter
+    region: singapore
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: BOX_HEALTH_URL
+        value: https://quantsignal-xnrq.onrender.com/health
+      - key: RENDER_DEPLOY_HOOK_URL
+        sync: false          # optional. POST/GET this hook after 3 failed /health pings.
+      - key: RENDER_API_KEY
+        sync: false          # optional alternative to the hook. Needs RENDER_SERVICE_ID.
+      - key: RENDER_SERVICE_ID
+        sync: false          # id of the quantsignal web service (srv-…)
+      - key: BOX_ALERT_WEBHOOK_URL
+        sync: false          # optional Slack-compatible {"text"} POST
+      - key: BOX_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: BOX_TELEGRAM_CHAT_ID
+        sync: false
+      - key: BOX_HEALTH_FAILS
+        value: "3"
+      - key: BOX_RESTART_COOLDOWN_MS
+        value: "1800000"
+      - key: DATA_DIR
+        value: /tmp/data
+
+  # Watchdog. Exits immediately when the worker heartbeat lock is fresh. Docker cron cold-starts, so this is not the primary loop.
+  - type: cron
+    name: quantsignal-contango-shield-heartbeat
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node server/box-cron.js --heartbeat
+    schedule: "*/5 * * * *"
+    plan: starter
+    region: singapore
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: BOX_HEALTH_URL
+        value: https://quantsignal-xnrq.onrender.com/health
+      - key: RENDER_DEPLOY_HOOK_URL
+        sync: false
+      - key: RENDER_API_KEY
+        sync: false
+      - key: RENDER_SERVICE_ID
+        sync: false
+      - key: BOX_ALERT_WEBHOOK_URL
+        sync: false
+      - key: BOX_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: BOX_TELEGRAM_CHAT_ID
+        sync: false
+      - key: BOX_HEALTH_FAILS
+        value: "3"
+      - key: BOX_RESTART_COOLDOWN_MS
+        value: "1800000"
+      - key: DATA_DIR
+        value: /tmp/data

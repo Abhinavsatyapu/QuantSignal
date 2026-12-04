@@ -7,6 +7,7 @@
     'futures-settings': { section: 'futures', label: 'Futures Settings', href: '/futures-settings' },
     builder: { section: 'options', label: 'Options Builder', href: '/builder' },
     weekly: { section: 'options', label: 'Weekly Plan', href: '/weekly' },
+    'contango-shield': { section: 'options', label: 'Contango Shield', href: '/contango-shield' },
     strategies: { section: 'options', label: 'Saved Strategies', href: '/strategies' },
     'options-settings': { section: 'options', label: 'Options Settings', href: '/options-settings' },
     manual: { section: 'options', label: 'Labs', href: '/manual' },
@@ -84,6 +85,7 @@
     const opt = [
       ['builder', 'Builder'],
       ['weekly', 'Weekly Plan'],
+      ['contango-shield', 'Contango Shield'],
       ['strategies', 'Saved Strategies'],
       ['options-settings', 'Settings'],
     ];
