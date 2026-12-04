@@ -12,7 +12,7 @@
 //   GRIDS_URL, GRIDS_PORTAL_KEY — link the grids bot. The panels load on open.
 //   OMS_BROKER=sim — force the built-in paper broker even when Alpaca keys are set
 //   UPSTREAM — ChatGPT data service for routes this server does not answer itself
-const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), optionsLocal = require("./options-local"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), ratioDelayed = require("./ratio-delayed"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
+const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), optionsLocal = require("./options-local"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
@@ -158,20 +158,6 @@ async function newsFeeds(req, res) {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ fetchedAt: new Date().toISOString(), feeds: [], error: e.message }));
   }
-}
-function ratioSetup(req, res) {
-  let body = "";
-  req.on("data", c => { body += c; if (body.length > 2e5) req.destroy(); });
-  req.on("end", async () => {
-    try {
-      const out = await ratioDelayed.setup(JSON.parse(body || "{}"));
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify(out));
-    } catch (e) {
-      res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: e.message }));
-    }
-  });
 }
 function paperLedger(req, res) {
   const send = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(obj)); };
@@ -392,7 +378,6 @@ http.createServer((req, res) => {
   if (url.pathname === "/api/av/quotes") return avQuotes(req, res, url);
   if (url.pathname === "/api/av/regime") return avRegime(req, res, url);
   if (url.pathname === "/api/news") return newsFeeds(req, res);
-  if (url.pathname === "/api/ratio-setup" && req.method === "POST") return ratioSetup(req, res);
   if (url.pathname === "/api/paper-ledger") return paperLedger(req, res);
   if (url.pathname.startsWith("/api/")) return proxy(req, res, url);
   if (url.pathname === "/levels") { res.writeHead(302, { ...sec, Location: "/zone#levels" }); return res.end(); }
