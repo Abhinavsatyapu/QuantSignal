@@ -199,7 +199,7 @@ async function load() {
   if (S.brokerError || S.lastError) b.push(`<div class="err">Broker: ${esc(S.brokerError || S.lastError)}</div>`);
   $('#banners').innerHTML = b.join('');
   const A = S.account || {}, day = A.equity && A.last_equity ? A.equity - A.last_equity : null;
-  $('#acct').innerHTML = [['Connection', S.configured ? (S.brokerError ? '<span class="neg">error</span>' : '<span class="pos">connected</span>') : '<span class="dim">not set</span>'], ['Market', S.clock ? (S.clock.is_open ? '<span class="pos">open</span>' : '<span class="dim">closed</span>') : '—'],
+  $('#acct').innerHTML = [['Connection', S.configured ? (S.brokerError ? '<span class="neg">error</span>' : '<span class="pos">connected</span>') : '<span class="dim">not set</span>'], ['Market', S.clock ? ((S.clock.is_open ? '<span class="pos">open</span>' : '<span class="dim">' + esc(S.clock.session || 'closed') + '</span>') + (S.clock.day ? ' · ' + esc(S.clock.day) + ' ET' : '')) : '—'],
     ['Equity', usd(A.equity)], ['Today', `<span class="${cls(day)}">${usd(day)}</span>`], ['Buying power', usd(A.buying_power)], ['Cash', usd(A.cash)],
     ['Peak equity', usd(S.peakEquity)], ['Drawdown', S.peakEquity && A.equity ? f((1 - A.equity / Math.max(S.peakEquity, A.equity)) * 100) + '%' : '—']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   $('#limits').innerHTML = LIM.map(([k, l]) => `<div class="kv" style="display:block"><div><span>${l}</span><b style="font-size:14px">${typeof S.limits[k] === 'boolean' ? (S.limits[k] ? 'yes' : 'no') : esc(S.limits[k])}</b></div></div>`).join('');

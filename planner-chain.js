@@ -6,6 +6,15 @@ const ALP = { key: process.env.ALPACA_KEY_ID || "", secret: process.env.ALPACA_S
   data: process.env.ALPACA_DATA_URL || "https://data.alpaca.markets", trade: process.env.ALPACA_TRADING_URL || "https://paper-api.alpaca.markets" };
 const cache = new Map();
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
+const { nyParts } = require("./oms/simbroker");
+function etToday(now = Date.now()) { return nyParts(now).day; }
+function expiryOpen(day, now = Date.now()) {
+  if (!day) return false;
+  const today = etToday(now);
+  if (day > today) return true;
+  if (day < today) return false;
+  return nyParts(now).mins < 16 * 60;
+}
 const closeMs = d => Date.parse(d + "T21:00:00Z");
 const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 function labelDay(label) {     // "November 27, 2026" / "Nov 27" → YYYY-MM-DD
@@ -23,8 +32,8 @@ async function fromAlpaca(sym, want) {
   const today = iso(Date.now()), exps = new Set(); let tok = "";
   do { const j = await alp(ALP.trade, `/v2/options/contracts?underlying_symbols=${sym}&status=active&expiration_date_gte=${today}&limit=10000${tok ? "&page_token=" + tok : ""}`);
     for (const c of j.option_contracts || []) exps.add(c.expiration_date); tok = j.next_page_token || ""; } while (tok);
-  const expiries = [...exps].sort(); if (!expiries.length) throw new Error("no listed options");
-  const expiry = want && exps.has(want) ? want : expiries[0], calls = [], puts = []; tok = "";
+  const expiries = [...exps].filter(expiryOpen).sort(); if (!expiries.length) throw new Error("no listed options");
+  const expiry = want && expiries.includes(want) ? want : expiries[0], calls = [], puts = []; tok = "";
   do { const j = await alp(ALP.data, `/v1beta1/options/snapshots/${sym}?feed=indicative&limit=1000&expiration_date=${expiry}${tok ? "&page_token=" + tok : ""}`);
     for (const [s, x] of Object.entries(j.snapshots || {})) { const p = occ(s); if (!p) continue; const q = x.latestQuote || {};
       (p.cp === "C" ? calls : puts).push({ strike: p.K, bid: +q.bp || null, ask: +q.ap || null, last: x.latestTrade ? +x.latestTrade.p : null, iv: +x.impliedVolatility || null, oi: null }); }
@@ -59,9 +68,9 @@ async function fromNasdaq(sym, want) {
         if (spot > 0 && by.size >= 6 && (!want || by.has(want))) break; }
       catch (e) { last = e; if (spot > 0) break; }
     }
-    const expiries = [...by.keys()].filter(d => d >= iso(Date.now() - 864e5)).sort();
+    const expiries = [...by.keys()].filter(expiryOpen).sort();
     if (!(spot > 0) || !expiries.length) { last = last || new Error(a + " chain empty"); continue; }
-    let expiry = want && by.has(want) ? want : expiries[0];
+    let expiry = want && by.has(want) && expiryOpen(want) ? want : expiries[0];
     if (want && !by.has(want)) {
       try { const r2 = nasdaqRows(sym, await K._fetchJson(`${base}&limit=500&offset=0&fromdate=${want}&todate=${want}&excode=oprac&callput=callput&money=all&type=all`, 25000, { Accept: "application/json" }));
         if (r2.by.has(want)) { by.set(want, r2.by.get(want)); expiry = want; if (!expiries.includes(want)) expiries.push(want); } } catch (e) { last = e; }
@@ -74,7 +83,7 @@ async function fromNasdaq(sym, want) {
 async function fromYahoo(sym, want) {
   const c = await K._yahooCrumb(), url = d => `https://query1.finance.yahoo.com/v7/finance/options/${encodeURIComponent(sym)}?crumb=${encodeURIComponent(c.crumb)}${d ? "&date=" + d : ""}`;
   let j = await K._fetchJson(url(), 25000, { Cookie: c.cookie }), r = j.optionChain.result[0];
-  const expiries = (r.expirationDates || []).map(s => iso(s * 1000)), pick = want && expiries.includes(want) ? want : expiries[0];
+  const expiries = (r.expirationDates || []).map(s => iso(s * 1000)).filter(expiryOpen), pick = want && expiries.includes(want) ? want : expiries[0];
   if (pick !== expiries[0]) { j = await K._fetchJson(url(Date.parse(pick + "T00:00:00Z") / 1000), 25000, { Cookie: c.cookie }); r = j.optionChain.result[0]; }
   const blk = r.options[0], map = x => ({ strike: K._num(x.strike), bid: K._num(x.bid), ask: K._num(x.ask), last: K._num(x.lastPrice), iv: K._num(x.impliedVolatility), oi: K._num(x.openInterest) });
   const spot = K._num(r.quote.regularMarketPrice); if (!(spot > 0)) throw new Error("no spot");
@@ -92,4 +101,4 @@ async function chain(symbol, expiry) {
   }
   throw new Error(sym + " chain unavailable (" + errs.join("; ") + ")");
 }
-module.exports = { chain, _labelDay: labelDay, _nasdaqRows: nasdaqRows };
+module.exports = { chain, _labelDay: labelDay, _nasdaqRows: nasdaqRows, expiryOpen, etToday };

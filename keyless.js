@@ -3,6 +3,7 @@
 // Yahoo is the fallback, with a crumb/cookie session, a browser User-Agent, and backoff on 429.
 "use strict";
 const math = require("./books-math");
+const lastgood = require("./lastgood");
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const ETFS = new Set("SPY QQQ IWM DIA TLT IEF HYG GLD USO UUP RSP XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY".split(" "));
@@ -81,23 +82,68 @@ async function fetchText(url, ms = 20000, headers, tries = 3) {
 const fetchJson = async (url, ms, headers, tries) => JSON.parse(await fetchText(url, ms, headers, tries));
 
 let crumb = null, crumbAt = 0;
-async function yahooCrumb() {
-  if (crumb && Date.now() - crumbAt < 30 * 60e3) return crumb;
-  const jar = new Map();
-  const take = (res) => {
-    const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie") || ""];
-    for (const c of raw) { const p = String(c).split(";")[0]; const i = p.indexOf("="); if (i > 0) jar.set(p.slice(0, i).trim(), p.slice(i + 1).trim()); }
-  };
-  const a = await fetch("https://fc.yahoo.com", { headers: { "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(12000) });
-  take(a); await a.arrayBuffer().catch(() => {});
-  const cookie = [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
-  const b = await fetch("https://query1.finance.yahoo.com/v1/test/getcrumb", { headers: { "User-Agent": UA, Cookie: cookie }, signal: AbortSignal.timeout(12000) });
-  take(b);
-  const c = (await b.text()).trim();
-  if (!b.ok || !c || c.startsWith("<") || c.startsWith("{")) throw new Error("Yahoo crumb unavailable");
-  crumb = { crumb: c, cookie: [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ") || cookie };
+function cookieJarTake(jar, res) {
+  const raw = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  const one = res.headers.get("set-cookie");
+  const list = raw.length ? raw : (one ? [one] : []);
+  for (const c of list) {
+    const p = String(c).split(";")[0];
+    const i = p.indexOf("=");
+    if (i > 0) jar.set(p.slice(0, i).trim(), p.slice(i + 1).trim());
+  }
+}
+function rememberCrumb(value) {
+  crumb = value;
   crumbAt = Date.now();
+  lastgood.set("yahoo-crumb", value);
   return crumb;
+}
+async function yahooCrumb() {
+  if (crumb && crumb.crumb && Date.now() - crumbAt < 30 * 60e3) return crumb;
+  const jar = new Map();
+  const cookieHeader = () => [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
+  const hop = async (url) => {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, Accept: "text/html,application/json,text/plain,*/*", ...(cookieHeader() ? { Cookie: cookieHeader() } : {}) },
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+    });
+    cookieJarTake(jar, res);
+    await res.arrayBuffer().catch(() => {});
+    const loc = res.headers.get("location");
+    return { status: res.status, loc: loc ? new URL(loc, url).href : null };
+  };
+  let last;
+  try {
+    let url = "https://fc.yahoo.com";
+    for (let i = 0; i < 4 && url; i++) {
+      const step = await hop(url);
+      if (step.status < 300 || step.status >= 400 || !step.loc || step.loc === url) break;
+      url = step.loc;
+    }
+    await hop("https://finance.yahoo.com/quote/SPY").catch(() => {});
+    for (const host of ["query1", "query2"]) {
+      try {
+        const b = await fetch(`https://${host}.finance.yahoo.com/v1/test/getcrumb`, {
+          headers: { "User-Agent": UA, Accept: "text/plain,*/*", ...(cookieHeader() ? { Cookie: cookieHeader() } : {}) },
+          signal: AbortSignal.timeout(15000),
+        });
+        cookieJarTake(jar, b);
+        const c = (await b.text()).trim();
+        if (b.ok && c && !c.startsWith("<") && !c.startsWith("{") && c.length < 80) return rememberCrumb({ crumb: c, cookie: cookieHeader() });
+        last = new Error("Yahoo crumb unavailable (" + (c.slice(0, 60) || b.status) + ")");
+      } catch (e) { last = e; }
+    }
+  } catch (e) { last = e; }
+  const prev = lastgood.get("yahoo-crumb");
+  if (prev && prev.value && prev.value.crumb && Date.now() - Date.parse(prev.at) < 6 * 3600e3) {
+    crumb = prev.value;
+    crumbAt = Date.parse(prev.at) || Date.now();
+    return crumb;
+  }
+  crumb = null;
+  crumbAt = 0;
+  throw last || new Error("Yahoo crumb unavailable");
 }
 
 function parseHistRows(rows) {
@@ -145,12 +191,66 @@ async function nasdaqHistory(symbol) {
   }
   throw last || new Error("Nasdaq history empty");
 }
+const CBOE_INDEX = { "^VIX": "VIX", VIX: "VIX", "^VVIX": "VVIX", VVIX: "VVIX", "^VIX9D": "VIX9D", VIX9D: "VIX9D", "^VIX3M": "VIX3M", VIX3M: "VIX3M" };
+function parseCboeCsv(body) {
+  const lines = String(body || "").trim().split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return [];
+  const head = lines[0].split(",").map(s => s.trim().toUpperCase());
+  const col = name => head.indexOf(name);
+  const bars = [];
+  for (const line of lines.slice(1)) {
+    const cells = line.split(",");
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(cells[col("DATE")] || "").trim());
+    const close = num(cells[col("CLOSE")]);
+    if (!m || !(close > 0)) continue;
+    bars.push({
+      d: `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`,
+      o: num(cells[col("OPEN")]) || close,
+      h: num(cells[col("HIGH")]) || close,
+      l: num(cells[col("LOW")]) || close,
+      c: close,
+      v: 0,
+    });
+  }
+  bars.sort((a, b) => a.d < b.d ? -1 : 1);
+  return bars;
+}
+async function cboeIndex(symbol) {
+  const id = CBOE_INDEX[symbol];
+  if (!id) return null;
+  const t0 = Date.now();
+  const body = await fetchText("https://cdn.cboe.com/api/global/us_indices/daily_prices/" + id + "_History.csv", 25000);
+  const bars = parseCboeCsv(body);
+  if (bars.length < 20) throw new Error("Cboe " + id + " history short");
+  note("cboe-index", true, id + " " + bars.at(-1).d + " " + bars.length, Date.now() - t0);
+  const out = { symbol, price: bars.at(-1).c, bars, source: "Cboe " + id + "_History.csv", sessionDate: bars.at(-1).d };
+  lastgood.set("cboe:" + id, out);
+  return out;
+}
+async function stooqChart(symbol) {
+  const mapped = { "^VIX": "^vix", "^VVIX": "^vvix", "DX-Y.NYB": "dx.f", "ES=F": "es.f", "NQ=F": "nq.f", "RTY=F": "rty.f", "YM=F": "ym.f" };
+  const s = mapped[symbol] || (/^[A-Z.^][A-Z0-9.^]{0,8}$/.test(symbol) ? symbol.toLowerCase() + ".us" : null);
+  if (!s) throw new Error("no Stooq symbol");
+  const body = await fetchText("https://stooq.com/q/d/l/?s=" + encodeURIComponent(s) + "&i=d", 8000, null, 1);
+  const lines = body.trim().split(/\r?\n/).filter(Boolean);
+  const bars = [];
+  for (const line of lines.slice(1)) {
+    const [d, o, h, l, c, v] = line.split(",");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d || "") || !(num(c) > 0)) continue;
+    bars.push({ d, o: num(o) || num(c), h: num(h) || num(c), l: num(l) || num(c), c: num(c), v: num(v) || 0 });
+  }
+  if (bars.length < 20) throw new Error("Stooq short");
+  return { symbol, price: bars.at(-1).c, bars, source: "Stooq daily CSV", sessionDate: bars.at(-1).d };
+}
 async function yahooChart(symbol, range, interval) {
-  const c = await yahooCrumb();
-  let last;
+  let c = null;
+  try { c = await yahooCrumb(); } catch { c = null; }
+  let last = c ? null : new Error("Yahoo crumb unavailable");
   for (const host of ["query1", "query2"]) {
     try {
-      const j = await fetchJson(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}&includePrePost=false&crumb=${encodeURIComponent(c.crumb)}`, 20000, { Cookie: c.cookie });
+      const crumbQ = c ? "&crumb=" + encodeURIComponent(c.crumb) : "";
+      const headers = c ? { Cookie: c.cookie } : {};
+      const j = await fetchJson(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}&includePrePost=false${crumbQ}`, 20000, headers);
       const r = j.chart && j.chart.result && j.chart.result[0];
       if (!r || !r.timestamp) throw new Error("empty");
       const q = r.indicators.quote[0] || {};
@@ -173,7 +273,7 @@ async function chart(symbol, range = "2y", interval = "1d") {
     const q = await nasdaqInfo(symbol);
     if (!(q.last > 0)) return base;
     const bars = base.bars.slice(), lb = bars.at(-1);
-    if (q.day && q.day > lb.d) { if (newSessionBar(q.day)) bars.push({ d: q.day, o: q.last, h: q.last, l: q.last, c: q.last, v: 0 }); }
+    if (q.day && q.day > lb.d) { if (newSessionBar(q.day)) bars.push({ d: q.day, o: q.last, h: q.last, l: q.last, c: q.last, v: null, partial: true }); }
     else if (!q.day || q.day === lb.d) bars[bars.length - 1] = { ...lb, c: q.last, h: Math.max(lb.h ?? q.last, q.last), l: Math.min(lb.l ?? q.last, q.last) };
     return { ...base, price: q.last, bars, quoteAt: new Date().toISOString() };
   } catch { return base; }
@@ -181,26 +281,42 @@ async function chart(symbol, range = "2y", interval = "1d") {
 async function chartBase(symbol, range, interval) {
   return cached("chart:" + symbol + ":" + range + ":" + interval, 15 * 60e3, async () => {
     const t0 = Date.now();
+    if (CBOE_INDEX[symbol]) {
+      try { return await cboeIndex(symbol); }
+      catch (e) {
+        note("cboe-index", false, symbol, Date.now() - t0, e);
+        const prev = lastgood.get("cboe:" + CBOE_INDEX[symbol]);
+        if (prev && prev.value && prev.value.bars) return { ...prev.value, stale: true, asOf: prev.at };
+      }
+    }
     try {
       const bars = await nasdaqHistory(symbol);
       let price = bars.at(-1).c;
       try {
         const q = await nasdaqInfo(symbol);
         if (q.last > 0) price = q.last;
-        if (q.day && q.day > bars.at(-1).d && q.last > 0 && newSessionBar(q.day)) bars.push({ d: q.day, o: q.last, h: q.last, l: q.last, c: q.last, v: 0 });
+        if (q.day && q.day > bars.at(-1).d && q.last > 0 && newSessionBar(q.day)) bars.push({ d: q.day, o: q.last, h: q.last, l: q.last, c: q.last, v: null, partial: true });
       } catch { /* history alone is enough */ }
       note("nasdaq-chart", true, symbol + " " + bars.length + " bars", Date.now() - t0);
-      return { symbol, price, bars, source: "Nasdaq historical" };
+      return { symbol, price, bars, source: "Nasdaq historical", sessionDate: bars.filter(b => b.v > 0).at(-1)?.d || bars.at(-1).d };
     } catch (e) {
       note("nasdaq-chart", false, symbol, Date.now() - t0, e);
       const t1 = Date.now();
       try {
         const y = await yahooChart(symbol, range, interval);
         note("yahoo-chart", true, symbol, Date.now() - t1);
+        y.sessionDate = (y.bars || []).filter(b => b.v > 0).at(-1)?.d || (y.bars.at(-1) && y.bars.at(-1).d);
         return y;
       } catch (e2) {
         note("yahoo-chart", false, symbol, Date.now() - t1, e2);
-        throw new Error(symbol + " chart: Nasdaq " + e.message + "; Yahoo " + e2.message);
+        try {
+          const s = await stooqChart(symbol);
+          note("stooq-chart", true, symbol, Date.now() - t1);
+          return s;
+        } catch (e3) {
+          note("stooq-chart", false, symbol, Date.now() - t1, e3);
+          throw new Error(symbol + " chart: Nasdaq " + e.message + "; Yahoo " + e2.message + "; Stooq " + e3.message);
+        }
       }
     }
   });
@@ -332,13 +448,22 @@ async function fred(id) {
   const t0 = Date.now();
   try {
     return await cached("fred:" + id, 6 * 3600e3, async () => {
-      const body = await fetchText("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(id), 8000);
+      const body = await fetchText("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(id), 25000, null, 3);
       const rows = body.trim().split(/\r?\n/).slice(1).map(l => l.split(",")).filter(x => x[1] && x[1] !== ".").map(x => ({ d: x[0], v: Number(x[1]) })).filter(x => Number.isFinite(x.v));
       if (rows.length < 5) throw new Error("FRED " + id + " too short");
-      note("fred", true, id + " " + rows.length, Date.now() - t0);
-      return { id, rows: rows.slice(-400), source: "FRED CSV" };
+      note("fred", true, id + " " + rows.at(-1).d, Date.now() - t0);
+      const out = { id, rows: rows.slice(-800), source: "FRED CSV", asOf: rows.at(-1).d, fetchedAt: new Date().toISOString() };
+      lastgood.set("fred:" + id, out);
+      return out;
     });
-  } catch (e) { note("fred", false, id, Date.now() - t0, e); return { id, error: e.message, source: "FRED CSV" }; }
+  } catch (e) {
+    note("fred", false, id, Date.now() - t0, e);
+    const prev = lastgood.get("fred:" + id);
+    if (prev && prev.value && Array.isArray(prev.value.rows) && prev.value.rows.length) {
+      return { ...prev.value, stale: true, cachedAt: prev.at, note: "cached last-good as of " + prev.value.asOf };
+    }
+    return { id, error: e.message, source: "FRED CSV" };
+  }
 }
 
 async function probe() {
@@ -355,4 +480,4 @@ async function probe() {
 }
 function sources() { return { at: new Date().toISOString(), feeds: Object.values(feeds) }; }
 
-module.exports = { _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _cache: cache };
+module.exports = { _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _parseCboe: parseCboeCsv, _cache: cache, CBOE_INDEX };

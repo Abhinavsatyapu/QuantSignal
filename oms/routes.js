@@ -28,7 +28,12 @@ function create({ env = process.env, log = console.log, broker, pool } = {}) {
       if (m === "POST" && req.headers["x-qs-oms"] !== "1") return send(res, 403, { error: "missing X-QS-OMS header" });
       const b = m === "POST" ? await body(req) : {};
       let r;
-      if (m === "GET" && p === "/status") r = { ...(await engine.status()), broker: brokerName };
+      if (m === "GET" && p === "/status") {
+        r = { ...(await engine.status()), broker: brokerName };
+        const ny = Sim.nyParts(Date.now());
+        const session = ny.regular ? "regular" : ny.extended ? "extended" : "closed";
+        r.clock = { ...(r.clock || {}), is_open: ny.regular, session, timestamp: new Date().toISOString(), day: ny.day, timezone: "America/New_York", calendar: "NYSE weekdays excluding listed holidays" };
+      }
       else if (m === "POST" && p === "/sim/reset") {
         if (!broker.reset) return send(res, 400, { error: "reset is only for the built-in paper broker" });
         if (String(b.reason || "").trim().length < 3) return send(res, 400, { error: "a reason is required" });
