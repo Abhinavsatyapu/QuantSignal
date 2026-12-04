@@ -3,9 +3,10 @@ name: keepalive
 # GitHub scheduled workflows are often delayed by hours, so this is a backup only — also ping from
 # an external 5-minute monitor (or upgrade the Render plan off free for always-on).
 # Override with repo variable RENDER_HEALTH_URL if the service URL changes.
+# Schedule switched off 2026-12-05: pinging this old service 24/7 used most of the workspace's 750 free
+# Render hours, which risks every free service (including quantsignal-portal) being suspended for the month.
+# It can still be run by hand from the Actions tab.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 permissions: {}
 jobs:
