@@ -107,6 +107,12 @@ function modelMarkDebit(spy, vix, shortK, longK, yearFrac) {
   return Number.isFinite(debit) ? Math.max(debit, 0) : null;
 }
 
+function marketSession(now) {
+  const et = etParts(now);
+  const open = et.weekday !== 'Sat' && et.weekday !== 'Sun' && et.minutes >= 9 * 60 + 30 && et.minutes < 16 * 60;
+  return open ? 'open' : 'closed';
+}
+
 function etParts(date) {
   const fmt = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
@@ -370,7 +376,7 @@ function backtestEquity(trades, scale = 0.5) {
 
 module.exports = {
   COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE,
-  normCdf, bsPut, weeklySigma, strikes, commissionFor, lots, economics, settlementPnl,
+  normCdf, bsPut, weeklySigma, strikes, commissionFor, lots, economics, settlementPnl, marketSession,
   chainCredit, modelCredit, modelMarkDebit, etParts, addDays, daysBetween, entryFriday, expiryFor,
   inEvalWindow, fridayBeforeClose, closedFriday, nextEvaluation, gates, snapshotComplete, buildSnapshot,
   closeOn, sizingViews, payoffTable, paperStats, heartbeatLevel, shouldRestart, consecutiveHealthFails,

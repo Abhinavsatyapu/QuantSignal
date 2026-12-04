@@ -49,6 +49,9 @@ test('gates, strikes, lots, black-scholes, and settlement', () => {
   assert.equal(math.etParts(fri).weekday, 'Fri');
   assert.equal(math.etParts(fri).minutes, 15 * 60 + 30);
   assert.equal(math.inEvalWindow(fri), true);
+  assert.equal(math.marketSession(fri), 'open');
+  assert.equal(math.marketSession(new Date('2026-12-04T21:05:00Z')), 'closed');
+  assert.equal(math.marketSession(new Date('2026-12-05T16:00:00Z')), 'closed');
   assert.equal(math.inEvalWindow(new Date('2026-12-04T20:24:00Z')), false);
   assert.equal(math.inEvalWindow(new Date('2026-12-04T21:00:00Z')), false);
   assert.equal(math.fridayBeforeClose(new Date('2026-12-04T19:00:00Z')), true);

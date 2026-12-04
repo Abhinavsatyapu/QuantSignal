@@ -54,11 +54,12 @@ label.f input{background:var(--panel2);color:var(--text);border:1px solid var(--
 
   <div class="grid-2">
     <section class="panel">
-      <h2>Gates</h2>
+      <h2>Gates <span id="liveBadge" class="src"></span></h2>
       <div class="table-wrap"><table class="inst" id="gates"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
     </section>
     <section class="panel">
       <h2>This week</h2>
+      <p id="liveNow" class="muted"></p>
       <div id="proposal"><p class="muted">Loading…</p></div>
     </section>
   </div>
@@ -77,6 +78,7 @@ label.f input{background:var(--panel2);color:var(--text);border:1px solid var(--
   <section class="panel">
     <h2>Open paper position</h2>
     <div id="open"><p class="muted">No open paper spread.</p></div>
+    <p id="liveOpen"></p>
   </section>
 
   <section class="panel">

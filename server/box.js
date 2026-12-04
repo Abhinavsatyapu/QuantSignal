@@ -513,6 +513,38 @@ async function dashboard({ fresh = false } = {}) {
   };
 }
 
+async function liveBoard() {
+  const now = nowDate();
+  const q = await market.loadLiveQuotes(now);
+  const gates = math.gates({ spy: q.spy, sma200: q.sma200, vix: q.vix, vix3m: q.vix3m });
+  const strikes = Number.isFinite(q.spy) && Number.isFinite(q.vix) ? math.strikes(q.spy, q.vix) : null;
+  const session = math.marketSession(now);
+  const store = await getStore();
+  const open = (await store.listWeeks()).find((w) => w.status === 'open') || null;
+  let position = null;
+  if (open && open.payload && Number.isFinite(q.spy) && Number.isFinite(open.payload.shortK)) {
+    const p = open.payload;
+    const distance = q.spy - p.shortK;
+    const yearFrac = Math.max((Date.parse(p.expiry + 'T21:00:00Z') - now.getTime()) / (365.25 * 864e5), 1 / 252 / 4);
+    const spreadValue = Number.isFinite(q.vix) ? math.modelMarkDebit(q.spy, q.vix, p.shortK, p.longK, yearFrac) : null;
+    const unrealized = spreadValue == null ? null : (p.credit - spreadValue) * 100 * (p.lots || 0) - math.commissionFor(p.lots || 0);
+    position = { week: open.week, shortK: p.shortK, longK: p.longK, lots: p.lots, distance, distancePct: distance / p.shortK * 100, spreadValue, unrealized, source: 'model' };
+  }
+  const ageMs = q.asOf ? Date.now() - Date.parse(q.asOf) : null;
+  return {
+    monitoringOnly: true,
+    market: session,
+    pollMs: session === 'closed' || q.yahooBackoff ? 30000 : 2000,
+    stale: !!q.stale || q.spySource === 'yahoo',
+    staleSec: ageMs != null ? Math.max(0, Math.round(ageMs / 1000)) : null,
+    spy: q.spy, spySource: q.spySource || null,
+    vix: q.vix, vix3m: q.vix3m, vixNote: 'VIX and VIX3M may be delayed',
+    sma200: q.sma200,
+    gates, strikes, position,
+    asOf: q.asOf,
+  };
+}
+
 async function saveSettings(body) {
   const account = Number(body && body.account);
   const riskPercent = Number(body && (body.riskPercent != null ? body.riskPercent : body.riskPct));
@@ -548,6 +580,7 @@ function router() {
     res.status(e.status || 500).json({ error: plainError(e) });
   });
   const mount = (base) => {
+    r.get(base + '/live', wrap(async (req, res) => res.json(await liveBoard())));
     r.get(base, wrap(async (req, res) => res.json(await dashboard({ fresh: req.query.fresh === '1' }))));
     r.post(base + '/evaluate', wrap(async (req, res) => res.json(await evaluateNow({ manual: true }))));
     r.post(base + '/settings', wrap(async (req, res) => res.json(await saveSettings(req.body || {}))));

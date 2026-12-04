@@ -206,7 +206,81 @@ async function loadCredit({ spy, vix, shortK, longK, expiry }) {
   return { ...model, short: null, long: null, errors };
 }
 
+let liveCache = { at: 0, data: null, inflight: null };
+let smaDay = { day: '', sma200: null, spyDate: null };
+let yahooBackoffUntil = 0;
+
+function resetLiveCache() {
+  liveCache = { at: 0, data: null, inflight: null };
+  smaDay = { day: '', sma200: null, spyDate: null };
+  yahooBackoffUntil = 0;
+}
+
+async function yahooLast(symbol) {
+  if (Date.now() < yahooBackoffUntil) { const e = new Error('HTTP 429'); e.status = 429; throw e; }
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(symbol) + '?range=1d&interval=1m';
+  const r = await deps.fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 QuantSignal', Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+  if (r.status === 429) {
+    yahooBackoffUntil = Date.now() + 30000;
+    const e = new Error('HTTP 429'); e.status = 429; throw e;
+  }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const parsed = parseYahooChart(await r.json());
+  const price = parsed.lastPrice || (parsed.bars.length ? parsed.bars[parsed.bars.length - 1].close : null);
+  if (!(price > 0)) throw new Error('no price');
+  return price;
+}
+
+async function loadLiveQuotes(now = new Date()) {
+  if (liveCache.data && Date.now() - liveCache.at < 1500) return liveCache.data;
+  if (liveCache.inflight) return liveCache.inflight;
+  liveCache.inflight = buildLiveQuotes(now).then((data) => {
+    liveCache = { at: Date.now(), data, inflight: null };
+    return data;
+  }).catch((e) => {
+    liveCache.inflight = null;
+    if (liveCache.data) return { ...liveCache.data, stale: true, error: e.message };
+    throw e;
+  });
+  return liveCache.inflight;
+}
+
+async function buildLiveQuotes(now) {
+  const et = math.etParts(now);
+  if (smaDay.day !== et.ymd || !(smaDay.sma200 > 0)) {
+    try {
+      const snap = await loadSnapshot(now);
+      smaDay = { day: et.ymd, sma200: snap.sma200, spyDate: snap.spyDate, vix: snap.vix, vix3m: snap.vix3m };
+    } catch (e) { log.warn('box.live_sma_failed', { error: e.message }); }
+  }
+  let spy = null, spySource = null, stale = false;
+  try {
+    const alpaca = require('./alpaca');
+    if (alpaca.configured()) {
+      const book = await alpaca.stockSnapshots(['SPY']);
+      if (book.SPY && book.SPY.price > 0) { spy = book.SPY.price; spySource = book.SPY.source; }
+    }
+  } catch (e) { log.warn('box.live_alpaca_failed', { error: e.message }); }
+  if (!(spy > 0)) {
+    try { spy = await yahooLast('SPY'); spySource = 'yahoo'; stale = true; }
+    catch (e) { stale = true; if (liveCache.data) spy = liveCache.data.spy; }
+  }
+  let vix = smaDay.vix, vix3m = smaDay.vix3m;
+  if (Date.now() >= yahooBackoffUntil) {
+    try {
+      const [a, b] = await Promise.all([yahooLast('^VIX'), yahooLast('^VIX3M')]);
+      if (a > 0) vix = a;
+      if (b > 0) vix3m = b;
+    } catch { /* daily index levels remain; they may be delayed */ }
+  } else stale = true;
+  return {
+    spy, spySource, vix, vix3m, sma200: smaDay.sma200, smaDate: smaDay.spyDate,
+    stale: stale || Date.now() < yahooBackoffUntil, yahooBackoff: Date.now() < yahooBackoffUntil,
+    asOf: new Date().toISOString(),
+  };
+}
+
 module.exports = {
   setMarketDeps, withRetry, parseYahooChart, parseStooq, parseCboeHistory, parseYahooOptions,
-  loadSnapshot, loadCredit, selectYahooExpiry,
+  loadSnapshot, loadCredit, selectYahooExpiry, loadLiveQuotes, resetLiveCache,
 };

@@ -167,5 +167,45 @@
   });
   $('refreshBtn').addEventListener('click', () => load(true));
   load(false);
-  setInterval(() => load(false), 30000);
+  setInterval(() => { if (!document.hidden) load(false); }, 30000);
+
+  function applyLive(d) {
+    const bits = [];
+    if (d.market === 'closed') bits.push('market closed');
+    if (d.stale) bits.push('delayed/stale ' + (d.staleSec != null ? d.staleSec + 's' : ''));
+    else if (d.spySource) bits.push(d.spySource);
+    const badge = $('liveBadge');
+    if (badge) { badge.textContent = bits.join(' · '); badge.className = 'src ' + (d.stale || d.market === 'closed' ? 'model' : 'live'); }
+    const g = d.gates;
+    if (g && g.rows) {
+      $('gates').innerHTML = '<thead><tr><th>Gate</th><th>Reading</th><th>State</th></tr></thead><tbody>' +
+        g.rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${esc(r.detail)}</td><td class="gate ${r.pass ? 'on' : 'off'}">${esc(r.state)}</td></tr>`).join('') + '</tbody>';
+    }
+    const s = d.strikes;
+    $('liveNow').textContent = s
+      ? 'If entered now: sell ' + s.shortK + ' / buy ' + s.longK + ' · SPY ' + num(d.spy) + ' · VIX ' + num(d.vix) + ' · VIX3M ' + num(d.vix3m) + ' · ' + (d.vixNote || '')
+      : 'Waiting for a live price.';
+    const pos = d.position;
+    $('liveOpen').textContent = pos
+      ? 'SPY is ' + usd(pos.distance) + ' (' + pct(pos.distancePct, 2) + ') from the short ' + pos.shortK + ' strike. Spread value ' + num(pos.spreadValue) + ' · unrealized ' + usd(pos.unrealized) + ' (model)'
+      : '';
+  }
+  let liveTimer = null;
+  async function tickLive() {
+    if (document.hidden) return;
+    let wait = 2000;
+    try {
+      const d = await api('/api/contango-shield/live');
+      applyLive(d);
+      wait = d.pollMs || 2000;
+    } catch (e) {
+      if (e.message === 'login') return;
+      if ($('liveBadge')) { $('liveBadge').textContent = 'delayed/stale'; $('liveBadge').className = 'src model'; }
+      wait = 15000;
+    }
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(tickLive, wait);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tickLive(); else clearTimeout(liveTimer); });
+  tickLive();
 })();
