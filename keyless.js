@@ -444,25 +444,55 @@ async function treasury() {
     } catch (e) { note("treasury", false, "", Date.now() - t0, e); throw e; }
   });
 }
+// FRED: official API when FRED_API_KEY is set (free key), otherwise the public CSV, shortened to ~4 years.
+// CPI falls back to the BLS public API. The last good series is kept in Postgres so a restart never blanks it.
+const BLS = { CPIAUCSL: "CUSR0000SA0" };
+async function fredApi(id) {
+  const key = process.env.FRED_API_KEY; if (!key) throw new Error("no FRED_API_KEY");
+  const start = new Date(Date.now() - 4 * 365 * 864e5).toISOString().slice(0, 10);
+  const j = JSON.parse(await fetchText("https://api.stlouisfed.org/fred/series/observations?series_id=" + encodeURIComponent(id) + "&api_key=" + encodeURIComponent(key) + "&file_type=json&observation_start=" + start, 20000, null, 2));
+  return (j.observations || []).filter(o => o.value !== ".").map(o => ({ d: o.date, v: Number(o.value) })).filter(x => Number.isFinite(x.v));
+}
+async function fredCsv(id) {
+  const start = new Date(Date.now() - 4 * 365 * 864e5).toISOString().slice(0, 10);
+  const body = await fetchText("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(id) + "&cosd=" + start, 20000, null, 2);
+  return body.trim().split(/\r?\n/).slice(1).map(l => l.split(",")).filter(x => x[1] && x[1] !== ".").map(x => ({ d: x[0], v: Number(x[1]) })).filter(x => Number.isFinite(x.v));
+}
+async function blsSeries(sid) {
+  const y = new Date().getUTCFullYear();
+  const j = JSON.parse(await fetchText("https://api.bls.gov/publicAPI/v1/timeseries/data/" + sid + "?startyear=" + (y - 3) + "&endyear=" + y, 20000, null, 2));
+  const data = (((j.Results || {}).series || [])[0] || {}).data || [];
+  return data.filter(r => /^M(0[1-9]|1[0-2])$/.test(r.period)).map(r => ({ d: r.year + "-" + r.period.slice(1) + "-01", v: Number(r.value) })).filter(x => Number.isFinite(x.v)).sort((a, b) => a.d.localeCompare(b.d));
+}
 async function fred(id) {
   const t0 = Date.now();
+  let store = null; try { store = require("./store"); } catch {}
   try {
     return await cached("fred:" + id, 6 * 3600e3, async () => {
-      const body = await fetchText("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + encodeURIComponent(id), 25000, null, 3);
-      const rows = body.trim().split(/\r?\n/).slice(1).map(l => l.split(",")).filter(x => x[1] && x[1] !== ".").map(x => ({ d: x[0], v: Number(x[1]) })).filter(x => Number.isFinite(x.v));
-      if (rows.length < 5) throw new Error("FRED " + id + " too short");
-      note("fred", true, id + " " + rows.at(-1).d, Date.now() - t0);
-      const out = { id, rows: rows.slice(-800), source: "FRED CSV", asOf: rows.at(-1).d, fetchedAt: new Date().toISOString() };
-      lastgood.set("fred:" + id, out);
-      return out;
+      const tries = [["FRED API", () => fredApi(id)], ["FRED CSV", () => fredCsv(id)]];
+      if (BLS[id]) tries.push(["BLS " + BLS[id], () => blsSeries(BLS[id])]);
+      const errs = [];
+      for (const [source, fn] of tries) {
+        try {
+          const rows = await fn();
+          if (rows.length < 5) throw new Error("too short");
+          note("fred", true, id + " " + rows.at(-1).d, Date.now() - t0);
+          const out = { id, rows: rows.slice(-800), source, asOf: rows.at(-1).d, fetchedAt: new Date().toISOString() };
+          lastgood.set("fred:" + id, out);
+          if (store) store.saveCache("fred:" + id, out, Date.now()).catch(() => {});
+          return out;
+        } catch (e) { errs.push(source + ": " + e.message); }
+      }
+      throw new Error(errs.join("; "));
     });
   } catch (e) {
     note("fred", false, id, Date.now() - t0, e);
-    const prev = lastgood.get("fred:" + id);
+    let prev = lastgood.get("fred:" + id);
+    if (!(prev && prev.value) && store) { try { const c = await store.loadCache(); if (c["fred:" + id]) prev = { value: c["fred:" + id].data, at: c["fred:" + id].at }; } catch {} }
     if (prev && prev.value && Array.isArray(prev.value.rows) && prev.value.rows.length) {
       return { ...prev.value, stale: true, cachedAt: prev.at, note: "cached last-good as of " + prev.value.asOf };
     }
-    return { id, error: e.message, source: "FRED CSV" };
+    return { id, error: e.message, source: "FRED" };
   }
 }
 
