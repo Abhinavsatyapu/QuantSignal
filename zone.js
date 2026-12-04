@@ -214,7 +214,8 @@ async function spots(list) {      // last price + previous close for the whole l
 }
 
 let chainHook = null, doneHook = null;
-function setChainHook(fn) { chainHook = fn; }
+const chainHooks = [];
+function setChainHook(fn) { if (!chainHooks.includes(fn)) chainHooks.push(fn); chainHook = (c, k) => { for (const h of chainHooks) { try { h(c, k); } catch {} } }; }
 function setDoneHook(fn) { doneHook = fn; }
 let history = {};   // day -> {breadth, spyNorm, n, cohorts:{group: +GEX breadth}}; from Neon (or /tmp) at start
 let levels = { today: null, base: null };   // per-ticker walls / flip / GEX: today's latest and the previous session's last (= daily baseline)
