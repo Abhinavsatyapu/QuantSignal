@@ -1,7 +1,18 @@
 // QuantSignal Terminal (ChatGPT version) behind a password.
 // ./site holds the ChatGPT site's own files, unchanged. Every /api/* request is passed through, unchanged, to the
 // ChatGPT backend (UPSTREAM), so pages behave exactly as on ChatGPT. Password: OWNER_PASSWORD (Render env var).
-const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), optionsLocal = require("./options-local"), plannerMath = require("./site/planner-math.js"), fs = require("fs"), path = require("path"), crypto = require("crypto");
+// Env vars (never hard-code secrets):
+//   OWNER_PASSWORD or APP_PASSWORD — portal sign-in
+//   ALPACA_KEY_ID, ALPACA_SECRET_KEY — optional; chains prefer Alpaca, else Nasdaq/Yahoo/Cboe. Orders stay on the paper host.
+//   ALPACA_OPTIONS_FEED, ALPACA_STOCK_FEED, ALPACA_ENV — optional feed names. ALPACA_ENV=live does not enable live orders.
+//   UW_API_KEY — optional Unusual Whales flow. Without it, OFI says "not configured" and a SPY price proxy is labeled as such.
+//   DATABASE_URL — optional Neon/Postgres. Zone history, OMS, and the paper ledger persist here. Without it, JSON under DATA_DIR.
+//   DATA_DIR — last-good public-feed cache (default /tmp/data). Ephemeral on Render; lost on a new instance.
+//   ALPHAVANTAGE_API_KEY — optional bulk quotes and the regime endpoint
+//   GRIDS_URL, GRIDS_PORTAL_KEY — link the grids bot. The panels load on open.
+//   OMS_BROKER=sim — force the built-in paper broker even when Alpaca keys are set
+//   UPSTREAM — ChatGPT data service for routes this server does not answer itself
+const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), optionsLocal = require("./options-local"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), ratioDelayed = require("./ratio-delayed"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
@@ -57,7 +68,8 @@ const GRIDS_SHIM = `<script>/* live updates by polling (the portal does not prox
 async tick(){try{const s=await fetch('/grids/api/status',{cache:'no-store'});if(s.ok){const d=await s.json();this.onmessage&&this.onmessage({data:JSON.stringify({type:'state',data:d})})}
 const l=await fetch('/grids/api/logs',{cache:'no-store'});if(l.ok){const a=await l.json(),fresh=[];for(const e of a){if(this.seen&&e.ts===this.seen.ts&&e.msg===this.seen.msg)break;fresh.push(e)}if(a[0])this.seen=a[0];if(this.first){fresh.splice(40);this.first=false}
 fresh.reverse().forEach(e=>this.onmessage&&this.onmessage({data:JSON.stringify({type:'log',data:e})}))}}catch(e){}setTimeout(()=>this.tick(),document.hidden?10000:3000)}
-send(){}close(){}addEventListener(t,f){this['on'+t]=f}}window.WebSocket=PollWS})();</script>`;
+send(){}close(){}addEventListener(t,f){this['on'+t]=f}}window.WebSocket=PollWS;
+document.addEventListener('DOMContentLoaded',()=>{setTimeout(()=>{if(typeof refreshAccountPnl==='function')refreshAccountPnl();const src=document.getElementById('priceSource');if(typeof loadSymbols==='function'&&src)loadSymbols(src.value);},400);});})();</script>`;
 async function gridsProxy(req, res, url) {
   const sub = url.pathname.slice("/grids".length) || "/";
   if (!GRIDS_KEY) { res.writeHead(503, { "Content-Type": "text/html; charset=utf-8" }); return res.end('<p style="font:15px system-ui;padding:20px">Grids is not linked yet: set the same <b>GRIDS_PORTAL_KEY</b> on this service and on grids-market-making-bot in Render.</p>'); }
@@ -76,14 +88,22 @@ async function gridsProxy(req, res, url) {
   } catch (e) { res.writeHead(502, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "Grids bot unreachable (it may be waking up — try again in a minute): " + e.message })); }
 }
 // short cache in front of the data service: fewer 429s, prices stay fresh (stream endpoints are never cached)
-const UP_TTL = [[/^\/api\/stocks$/, 10e3], [/^\/api\/news$/, 120e3], [/^\/api\/option-universe$/, 6 * 3600e3], [/^\/api\/hyperliquid$/, 3e3]];
+const UP_TTL = [[/^\/api\/stocks$/, 10e3], [/^\/api\/news$/, 120e3], [/^\/api\/option-universe$/, 6 * 3600e3], [/^\/api\/hyperliquid$/, 15e3]];
 const upCache = new Map();
-function upTtl(url, method) { if (url.pathname.startsWith("/api/stream")) return 0; const hit = UP_TTL.find(([re]) => re.test(url.pathname)); if (!hit) return 0; return method === "GET" || url.pathname === "/api/hyperliquid" ? hit[1] : 0; }
+const upInflight = new Map();
+let hlPauseUntil = 0;
+function upTtl(url, method, body) {
+  if (url.pathname.startsWith("/api/stream")) return 0;
+  if (url.pathname === "/api/hyperliquid" && body && /candleSnapshot/.test(String(body))) return 120e3;
+  const hit = UP_TTL.find(([re]) => re.test(url.pathname));
+  if (!hit) return 0;
+  return method === "GET" || url.pathname === "/api/hyperliquid" ? hit[1] : 0;
+}
 async function proxy(req, res, url) {
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!["host", "cookie", "connection", "content-length", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "origin", "referer", "accept-encoding"].includes(k)) headers[k] = v;
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 120000);
-  res.on("close", () => { if (!res.writableEnded) ctl.abort(); });   // browser went away
+  res.on("close", () => { if (!res.writableEnded) ctl.abort(); });
   try {
     let body;
     if (!["GET", "HEAD"].includes(req.method)) {
@@ -91,24 +111,87 @@ async function proxy(req, res, url) {
       for await (const c of req) { size += c.length; if (size > 5e6) throw new Error("request too large"); chunks.push(c); }
       body = Buffer.concat(chunks);
     }
-    const ttl = upTtl(url, req.method), key = ttl ? req.method + " " + url.pathname + url.search + " " + (body ? require("crypto").createHash("sha1").update(body).digest("hex") : "") : null;
-    const hit = key && upCache.get(key);
-    if (hit && Date.now() - hit.at < ttl) { res.writeHead(hit.status, { "Content-Type": hit.type, "Cache-Control": "no-store", "X-QS-Cache": "hit" }); return res.end(hit.buf); }
-    const r = await fetch(new URL(url.pathname + url.search, UPSTREAM), { method: req.method, headers, signal: ctl.signal, body });
-    if (key) {
-      const buf = Buffer.from(await r.arrayBuffer()), type = r.headers.get("content-type") || "application/json";
-      if (r.ok) { upCache.set(key, { at: Date.now(), status: r.status, type, buf }); if (upCache.size > 500) upCache.delete(upCache.keys().next().value); }
-      else if ((r.status === 429 || r.status >= 500) && hit && Date.now() - hit.at < 60e3) {   // rate-limited: last good answer (≤ 60 s), marked stale
-        res.writeHead(hit.status, { "Content-Type": hit.type, "Cache-Control": "no-store", "X-QS-Cache": "stale", "X-QS-Age": String(Math.round((Date.now() - hit.at) / 1000)) }); return res.end(hit.buf); }
-      res.writeHead(r.status, { "Content-Type": type, "Cache-Control": "no-store" }); return res.end(buf);
+    const ttl = upTtl(url, req.method, body), key = ttl ? req.method + " " + url.pathname + url.search + " " + (body ? crypto.createHash("sha1").update(body).digest("hex") : "") : null;
+    const fresh = key && upCache.get(key);
+    if (fresh && Date.now() - fresh.at < ttl) { res.writeHead(fresh.status, { "Content-Type": fresh.type, "Cache-Control": "no-store", "X-QS-Cache": "hit" }); return res.end(fresh.buf); }
+    if (key && upInflight.has(key)) {
+      const shared = await upInflight.get(key);
+      res.writeHead(shared.status, { "Content-Type": shared.type, "Cache-Control": "no-store", "X-QS-Cache": "join" });
+      return res.end(shared.buf);
     }
-    const h = {}; r.headers.forEach((v, k) => { if (!["set-cookie", "content-encoding", "content-length", "transfer-encoding", "connection"].includes(k)) h[k] = v; });
-    res.writeHead(r.status, { ...h, "Cache-Control": "no-store" });
-    if (r.body) Readable.fromWeb(r.body).on("error", () => res.end()).pipe(res); else res.end();   // NDJSON streams pass straight through
+    if (url.pathname === "/api/hyperliquid" && hlPauseUntil > Date.now() && fresh) {
+      res.writeHead(fresh.status, { "Content-Type": fresh.type, "Cache-Control": "no-store", "X-QS-Cache": "backoff" });
+      return res.end(fresh.buf);
+    }
+    const run = (async () => {
+      const r = await fetch(new URL(url.pathname + url.search, UPSTREAM), { method: req.method, headers, signal: ctl.signal, body });
+      if (r.status === 429) hlPauseUntil = Date.now() + 8000;
+      if (!key) return { stream: r };
+      const buf = Buffer.from(await r.arrayBuffer()), type = r.headers.get("content-type") || "application/json";
+      if (r.ok) { const row = { at: Date.now(), status: r.status, type, buf }; upCache.set(key, row); if (upCache.size > 500) upCache.delete(upCache.keys().next().value); return row; }
+      if ((r.status === 429 || r.status >= 500) && fresh) return { ...fresh, stale: true };
+      return { at: Date.now(), status: r.status, type, buf };
+    })();
+    if (key) upInflight.set(key, run);
+    const done = await run.finally(() => { if (key) upInflight.delete(key); });
+    if (done.stream) {
+      const r = done.stream, h = {};
+      r.headers.forEach((v, k) => { if (!["set-cookie", "content-encoding", "content-length", "transfer-encoding", "connection"].includes(k)) h[k] = v; });
+      res.writeHead(r.status, { ...h, "Cache-Control": "no-store" });
+      if (r.body) Readable.fromWeb(r.body).on("error", () => res.end()).pipe(res); else res.end();
+      return;
+    }
+    res.writeHead(done.status, { "Content-Type": done.type, "Cache-Control": "no-store", ...(done.stale ? { "X-QS-Cache": "stale" } : {}) });
+    res.end(done.buf);
   } catch (e) {
     if (!res.headersSent) res.writeHead(502, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Data service unreachable: " + (e.name === "AbortError" ? "timed out" : e.message) }));
   } finally { clearTimeout(timer); }
+}
+let newsCache = null;
+async function newsFeeds(req, res) {
+  try {
+    if (!newsCache || Date.now() - newsCache.at > 10 * 60e3) newsCache = { at: Date.now(), body: await newsMod.load() };
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(newsCache.body));
+  } catch (e) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ fetchedAt: new Date().toISOString(), feeds: [], error: e.message }));
+  }
+}
+function ratioSetup(req, res) {
+  let body = "";
+  req.on("data", c => { body += c; if (body.length > 2e5) req.destroy(); });
+  req.on("end", async () => {
+    try {
+      const out = await ratioDelayed.setup(JSON.parse(body || "{}"));
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(out));
+    } catch (e) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: e.message }));
+    }
+  });
+}
+function paperLedger(req, res) {
+  const send = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(obj)); };
+  if (req.method === "GET") {
+    return store.loadCache().then(saved => {
+      const row = saved["paper-ledger"];
+      send(200, { state: row && row.data || null, savedAt: row && row.at || null, store: store.mode() });
+    }).catch(e => send(200, { state: null, error: e.message, store: store.mode() }));
+  }
+  if (req.method !== "POST") return send(405, { error: "POST the ledger" });
+  let body = "";
+  req.on("data", c => { body += c; if (body.length > 2e6) req.destroy(); });
+  req.on("end", async () => {
+    try {
+      const parsed = JSON.parse(body || "{}");
+      if (!parsed.state || parsed.state.version !== 1) return send(400, { error: "expected a paper ledger state" });
+      await store.saveCache("paper-ledger", parsed.state, Date.now());
+      send(200, { ok: true, store: store.mode(), savedAt: Date.now() });
+    } catch (e) { send(400, { error: e.message }); }
+  });
 }
 
 // ---------------- Alpha Vantage (live US stock quotes) ----------------
@@ -277,7 +360,7 @@ http.createServer((req, res) => {
   }
   if (url.pathname.startsWith("/api/live/")) {
     const page = decodeURIComponent(url.pathname.slice("/api/live/".length)).replace(/\/$/, "");
-    return portal.refresh().then(() => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(portal.snapshot(page))); }).catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message, page })); });
+    return portal.refresh().then(() => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(portal.snapshot(page, url.searchParams))); }).catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message, page })); });
   }
   if (url.pathname === "/api/zone/books") {
     if (url.searchParams.get("refresh") === "1") books.kick();
@@ -308,6 +391,9 @@ http.createServer((req, res) => {
   if (url.pathname === "/api/hl/assets") return hlAssets(req, res);
   if (url.pathname === "/api/av/quotes") return avQuotes(req, res, url);
   if (url.pathname === "/api/av/regime") return avRegime(req, res, url);
+  if (url.pathname === "/api/news") return newsFeeds(req, res);
+  if (url.pathname === "/api/ratio-setup" && req.method === "POST") return ratioSetup(req, res);
+  if (url.pathname === "/api/paper-ledger") return paperLedger(req, res);
   if (url.pathname.startsWith("/api/")) return proxy(req, res, url);
   if (url.pathname === "/levels") { res.writeHead(302, { ...sec, Location: "/zone#levels" }); return res.end(); }
   if (url.pathname === "/" || url.pathname === "/portal") url.pathname = "/portal.html";   // portal home; the terminal lives at /terminal

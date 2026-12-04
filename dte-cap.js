@@ -52,7 +52,7 @@ function classifyName(symbol, spot, strikes, sideSource) {
   }
   const base = { symbol, spot1030: spot, volume, callVol, putVol, ctr: "C " + callVol + " / P " + putVol, sideSource: sideSource || "none" };
   if (!signed || sided === 0) {
-    return { ...base, state: "NO SIDE", lidNet: null, floorNet: null, lidStrike: null, written: null, dist: null };
+    return { ...base, state: "NO SIDE", why: sideSource === "unusualwhales" ? "Unusual Whales prints did not produce a signed lid and floor." : "No bought−sold side yet. One poll cannot sign volume; the book waits for a 09:30 poll and a later 10:30 poll, or for UW_API_KEY.", lidNet: null, floorNet: null, lidStrike: null, written: null, dist: null };
   }
   const callsWritten = lidNet < 0, putsWritten = floorNet < 0;
   const state = callsWritten && !putsWritten ? "CAPPED" : !callsWritten && putsWritten ? "FLOOR ONLY" : callsWritten && putsWritten ? "BOX" : "NEITHER";
@@ -169,12 +169,12 @@ function scorecard(days) {
   const below = allTrades.filter(t => t.vsVwap === "below");
   const sideLine = (arr) => { const s = lineStats(arr); return s.n ? `${s.pay == null ? "—" : (s.pay >= 0 ? "+" : "") + s.pay.toFixed(2) + "%"} pay / ${s.win == null ? "—" : s.win.toFixed(0) + "%"} below entry · n ${s.n}` : "n 0"; };
   const gated = [
-    row("trades closing below entry", ">= 60%", book.win, book.n ? book.win >= 60 : null, pct(book.win)),
-    row("mean pay (short)", ">= +0.30%", book.pay, book.n ? book.pay >= 0.30 : null, signedPct(book.pay)),
+    row("trades closing below entry", ">= 60%", book.win, book.n ? book.win >= 60 : null, book.n ? pct(book.win) : "0 resolved"),
+    row("mean pay (short)", ">= +0.30%", book.pay, book.n ? book.pay >= 0.30 : null, book.n ? signedPct(book.pay) : "0 resolved"),
     row("CAPPED rest-of-day vs same-day non-CAPPED", "<= −0.20%", diff, diff == null ? null : diff <= -0.20, diff == null ? "—" : `${signedPct(capM)} (n ${rodCap.length}) vs ${signedPct(othM)} (n ${rodOther.length}) = ${signedPct(diff)}`),
-    row("top-3 by expiring volume", "same lines", top.pay, top.n ? top.win >= 60 && top.pay >= 0.30 && top.stops <= 20 : null, top.n ? `${signedPct(top.pay)} mean pay · ${pct(top.win)} below entry · stops ${pct(top.stops)} · n ${top.n}` : "—"),
-    row("stops", "<= 20%", book.stops, book.n ? book.stops <= 20 : null, pct(book.stops)),
-    row("concentration", "no week > 40% of sum", conc, conc == null ? null : conc <= 40, conc == null ? "—" : conc.toFixed(0) + "% max week"),
+    row("top-3 by expiring volume", "same lines", top.pay, top.n ? top.win >= 60 && top.pay >= 0.30 && top.stops <= 20 : null, top.n ? `${signedPct(top.pay)} mean pay · ${pct(top.win)} below entry · stops ${pct(top.stops)} · n ${top.n}` : "0 resolved"),
+    row("stops", "<= 20%", book.stops, book.n ? book.stops <= 20 : null, book.n ? pct(book.stops) : "0 resolved"),
+    row("concentration", "no week > 40% of sum", conc, conc == null ? null : conc <= 40, conc == null ? "0 resolved" : conc.toFixed(0) + "% max week"),
   ];
   const resolved = book.n;
   const failed = gated.filter(g => g.pass === false);

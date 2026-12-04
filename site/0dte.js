@@ -5,14 +5,15 @@ const pct = v => v == null || !Number.isFinite(+v) ? "—" : ((v > 0 ? "+" : "")
 const num = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toLocaleString("en-US", { maximumFractionDigits: 0 });
 let timer = null, day = "";
 
-function stamp(iso, timeOnly) {
+function zoneClock(iso, zone) {
+  const d = new Date(iso);
+  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+}
+function stamp(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  const opt = { timeZone: "America/New_York", hour12: false };
-  if (timeOnly) return d.toLocaleTimeString("en-GB", opt);
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-  return day + " " + d.toLocaleTimeString("en-GB", { ...opt, hour: "2-digit", minute: "2-digit" });
+  return zoneClock(iso, "America/New_York") + " ET · " + zoneClock(iso, "Asia/Kolkata") + " IST";
 }
 
 function render(d) {
@@ -28,7 +29,7 @@ function render(d) {
     <p class="note">${esc(d.sideNote || "")} STUDY is left blank on purpose: the reference backtest numbers are not copied into this book.</p>
     <div class="tools">
       <span>engine since <b>${esc(stamp(d.engineSince))}</b></span>
-      <span>last cycle <b>${esc(stamp(d.lastCycle, true))}</b></span>
+      <span>last cycle <b>${esc(stamp(d.lastCycle))}</b></span>
       <label>day <input id="day" type="date" value="${esc(d.day || "")}"></label>
       <label><input id="auto" type="checkbox" checked> refresh 30 s</label>
       ${card.retired ? '<span class="tag red">RETIRED</span>' : '<span class="tag">PAPER</span>'}
@@ -48,7 +49,7 @@ function render(d) {
     </tbody></table></div>
     <h2 class="sec">10:30 read, every expiring-line name (CAPPED first; rest-of-day filled after the close = the same-day control)</h2>
     <div class="tablewrap"><table class="score"><thead><tr><th>Sym</th><th>State</th><th>0DTE ctr by cut</th><th>Lid net</th><th>Floor net</th><th>Spot 10:30</th><th>Lid strike</th><th>Written there</th><th>Dist %</th><th>Vs VWAP</th><th>Rest-of-day %</th><th>Result</th></tr></thead><tbody>
-      ${read.length ? read.slice().sort((a, b) => (b.state === "CAPPED") - (a.state === "CAPPED") || (b.volume || 0) - (a.volume || 0)).map(n => `<tr><td>${esc(n.symbol)}</td><td>${esc(n.state)}</td><td>${esc(n.ctr)}</td><td>${n.lidNet == null ? "—" : num(n.lidNet)}</td><td>${n.floorNet == null ? "—" : num(n.floorNet)}</td><td>${px(n.spot1030)}</td><td>${px(n.lidStrike)}</td><td>${num(n.written)}</td><td>${n.dist == null ? "—" : n.dist.toFixed(2) + "%"}</td><td>${n.vsVwap ? esc(n.vsVwap) + " " + (n.vwapDelta == null ? "" : (n.vwapDelta > 0 ? "+" : "") + n.vwapDelta.toFixed(2)) : "—"}</td><td class="${n.rod > 0 ? "pnlpos" : n.rod < 0 ? "pnlneg" : ""}">${pct(n.rod)}</td><td>${esc(n.result || n.sideSource || "")}</td></tr>`).join("") : '<tr><td colspan="12">No 10:30 read yet this day.</td></tr>'}
+      ${read.length ? read.slice().sort((a, b) => (b.state === "CAPPED") - (a.state === "CAPPED") || (b.volume || 0) - (a.volume || 0)).map(n => `<tr><td>${esc(n.symbol)}</td><td>${esc(n.state)}</td><td>${esc(n.ctr)}</td><td>${n.lidNet == null ? "—" : num(n.lidNet)}</td><td>${n.floorNet == null ? "—" : num(n.floorNet)}</td><td>${px(n.spot1030)}</td><td>${px(n.lidStrike)}</td><td>${num(n.written)}</td><td>${n.dist == null ? "—" : n.dist.toFixed(2) + "%"}</td><td>${n.vsVwap ? esc(n.vsVwap) + " " + (n.vwapDelta == null ? "" : (n.vwapDelta > 0 ? "+" : "") + n.vwapDelta.toFixed(2)) : "—"}</td><td class="${n.rod > 0 ? "pnlpos" : n.rod < 0 ? "pnlneg" : ""}">${pct(n.rod)}</td><td>${esc(n.state === "NO SIDE" ? (n.why || "No bought−sold side: one poll cannot sign volume. Needs a 09:30 and a 10:30 poll, or UW_API_KEY.") : (n.result || n.sideSource || ""))}</td></tr>`).join("") : '<tr><td colspan="12">No 10:30 read yet this day.</td></tr>'}
     </tbody></table></div>
     <h2 class="sec">By day</h2>
     <div class="tablewrap"><table class="score"><thead><tr><th>Day</th><th>Resolved</th><th>P&amp;L $</th></tr></thead><tbody>

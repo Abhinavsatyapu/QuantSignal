@@ -120,9 +120,8 @@ function swing(s) {
     : `⏳ Swing low NOT confirmed — QQQ ${sg(s.fromHigh)} % off the ${md(s.highDay)} high, low so far ${f(s.low)} on ${md(s.lowDay)}, now ${f(s.last)} · missing: ${esc(miss)} (close of ${s.asOf}, updated once a day)`;
 }
 function econ(list) {
-  const today = list.filter(e => e.inDays === 0), next = list.filter(e => e.inDays > 0).slice(0, 3), short = n => n.replace(/ \(.*\)/, '').replace('Nonfarm payrolls', 'NFP').replace('Jobless claims', 'JOBLESS');
-  $('#econ').innerHTML = `<span class="t">📅 TODAY — ECON DATA</span>` + (today.length ? today.map(e => `<span class="chip today"><b>${esc(short(e.name))}</b> ${esc(e.time)}</span>`).join('') : '<span class="dim">no scheduled release</span>')
-    + `<span class="dim">│ NEXT</span>` + next.map(e => `<span class="chip"><b>${esc(short(e.name))}</b> ${new Date(e.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })} · ${esc(e.time)} <b class="amb">in ${e.inDays}d</b></span>`).join('');
+  const upcoming = list.filter(e => e.upcoming !== false && e.inDays === 0), later = list.filter(e => e.inDays > 0).slice(0, 4), released = list.filter(e => e.released && e.inDays === 0), short = n => n.replace(/ \(.*\)/, '').replace('Nonfarm payrolls', 'NFP').replace('Jobless claims', 'JOBLESS');
+  $('#econ').innerHTML = `<span class="t">📅 ECON</span>` + (upcoming.length ? upcoming.map(e => `<span class="chip today"><b>${esc(short(e.name))}</b> ${esc(e.time)} today</span>`).join('') : '<span class="dim">nothing still ahead today</span>') + released.map(e => `<span class="chip"><b>${esc(short(e.name))}</b> released</span>`).join('') + later.map(e => `<span class="chip"><b>${esc(short(e.name))}</b> ${esc(e.date.slice(5))} · ${esc(e.time)} · in ${e.inDays}d</span>`).join('');
 }
 function credit(c, err) {
   const el = $('#credit'); if (!c) { el.innerHTML = `<span class="t">🏛 CREDIT REGIME</span> <span class="dim">${esc(err || 'loading…')}</span>`; return; }
@@ -149,7 +148,7 @@ function tide(g, err) {
     ${g.pctile != null && g.pctile <= 5 && g.historyDays >= 20 ? `<div class="washed"><b>WASHED OUT</b> gexbr ${f(g.breadth, 1)}% = <b>${g.pctile}th</b> percentile of the stored history (${g.historyDays} sessions)</div>` : ''}
     <div class="small" style="display:flex;justify-content:space-between"><span>${ser[0] ? ser[0][0] : ''} (${ser.length} sessions)</span><span>${g.day} ${f(g.breadth, 1)}% (${g.pctile ?? '—'}th pct)</span></div>
     <div class="bars">${bars || '<span class="dim">History builds one bar per trading day.</span>'}</div>
-    <div class="small">3d <b class="${cls(g.d3)}">${sg(g.d3)}pp</b> · 7d <b class="${cls(g.d7)}">${sg(g.d7)}pp</b> · 10d <b class="${cls(g.d10)}">${sg(g.d10)}pp</b> · raw ${f(g.breadth, 1)}% · ${g.pctile ?? '—'}th pct · ${g.source === 'alpaca' ? 'Alpaca open interest' : 'Cboe delayed chains'}${g.missing ? ` · ${g.missing} names skipped` : ''}</div>`;
+    <div class="small">3d <b class="${cls(g.d3)}">${sg(g.d3)}pp</b> · 7d <b class="${cls(g.d7)}">${sg(g.d7)}pp</b> · 10d <b class="${cls(g.d10)}">${g.d10 == null ? esc(g.d10Note || '—') : sg(g.d10) + 'pp'}</b> · raw ${f(g.breadth, 1)}% · ${g.pctile ?? '—'}th pct · ${g.source === 'alpaca' ? 'Alpaca open interest' : 'Cboe delayed chains'}${g.missing ? ` · ${g.missing} names skipped${(g.skipped || []).length ? ' (' + esc((g.skipped || []).slice(0, 8).join(', ')) + ')' : ''}` : ''}</div>`;
 }
 function regime(d, g) {
   const el = $('#regime'), bull = d.label === 'BULL', dots = d.parts.map(p => `<span style="color:${p[1] ? '#2fc27a' : '#e0505e'}">●</span>`).join('');
@@ -180,7 +179,9 @@ function bookStrips(b) {
     $('#creditRx').innerHTML = `<span class="t">CREDIT REACTION</span> <span class="dim">${esc(wait)}</span>`;
     $('#ogap').innerHTML = `<span class="t">O-GAP BACKDROP</span> <span class="dim">${esc((b && b.ogap && b.ogap.text) || wait)}</span>`;
     $('#ign').innerHTML = `<span class="t">IGNITION CONTEXT</span> <span class="dim">${esc((b && b.ignition && b.ignition.text) || wait)}</span>`;
-    $('#ofi').innerHTML = `<span class="t">MARKET OFI TIDE</span> <span class="dim">${esc((b && b.ofi && b.ofi.reason) || "No order-flow imbalance feed. Set UW_API_KEY. This line does not invent a percent-of-names-bid figure.")}</span>`;
+    const ofi = z.ofi || {};
+    const proxy = ofi.proxy && ofi.proxy.spy10 != null ? ` · proxy SPY 10d ${sg(ofi.proxy.spy10)}% (${esc(ofi.proxy.label)})` : "";
+    $('#ofi').innerHTML = `<span class="t">MARKET OFI TIDE</span> <span class="dim">${ofi.configured ? "UW key configured" : "not configured"} — ${esc(ofi.reason || (b && b.ofi && b.ofi.reason) || "Set UW_API_KEY for signed flow.")}${proxy}</span>`;
     $('#cross').style.display = "none";
     $('#tape').style.display = "none";
     return;

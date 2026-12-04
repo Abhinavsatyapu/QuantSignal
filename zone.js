@@ -48,9 +48,9 @@ function nyNow(now = Date.now()) {
 
 // ---------- FRED credit ----------
 async function fredSeries(id) {
-  const t = await get(SRC.fred + id, "text");
-  const rows = t.trim().split(/\r?\n/).slice(1).map(l => l.split(",")).filter(x => x[1] && x[1] !== "." && x[1] !== "").map(x => ({ d: x[0], v: Number(x[1]) })).filter(x => Number.isFinite(x.v));
-  if (rows.length < 70) throw new Error("FRED " + id + ": too little data");
+  const pack = await keyless.fred(id);
+  const rows = pack && pack.rows;
+  if (!rows || rows.length < 70) throw new Error((pack && pack.error) || ("FRED " + id + ": too little data"));
   return rows.slice(-800);
 }
 async function credit() {
@@ -266,6 +266,7 @@ async function gamma(log) {
   const d7 = back(7) != null ? br - back(7) : null;
   const out = { day, source: hasAlpaca() ? "alpaca" : "yahoo", spy, qqq, breadth: br, names: stocks.length, missing: fails.length, skipped: fails,
            d1: back(1) != null ? br - back(1) : null, d3: back(3) != null ? br - back(3) : null, d7, d10: back(10) != null ? br - back(10) : null,
+           d10Note: back(10) == null ? "needs " + Math.max(0, 11 - series.length) + " more stored sessions (" + series.length + " on file)" : null,
            pctile: pctRank(bvals, br), historyDays: series.length, series: series.slice(-60), leg: legs(series), cohorts, dispersion,
            spyPrev: back(1) != null ? series[series.length - 2][2] : null,
            tide: back(1) == null ? "BUILDING" : (d7 ?? (br - back(1))) <= -3 ? "FALLING" : (d7 ?? (br - back(1))) >= 3 ? "RISING" : "FLAT",
@@ -274,19 +275,36 @@ async function gamma(log) {
   return out;
 }
 
-// ---------- economic calendar (rule-based: weekly claims, first-Friday payrolls) ----------
-function econ() {
-  const ny = nyNow(), today = new Date(ny.day + "T12:00:00Z"), out = [];
-  const add = (d, name, time) => out.push({ date: d.toISOString().slice(0, 10), name, time });
-  const holidayThu = d => { const m = d.getUTCMonth(), dd = d.getUTCDate(); return (m === 10 && dd >= 22 && dd <= 28) || (m === 11 && dd === 25) || (m === 0 && dd === 1); };   // Thanksgiving, Christmas, New Year
-  for (let k = -1; k < 21; k++) { const d = new Date(today.getTime() + k * 864e5); if (d.getUTCDay() !== 4) continue;
-    const rel = holidayThu(d) ? new Date(d.getTime() - 864e5) : d; if (rel >= today) add(rel, "Jobless claims" + (rel !== d ? " (moved for the holiday)" : ""), "8:30 AM ET"); }
-  for (let m = 0; m < 2; m++) {
-    const f = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + m, 1, 12));
-    while (f.getUTCDay() !== 5) f.setUTCDate(f.getUTCDate() + 1);
-    if (f >= today) add(f, "Nonfarm payrolls (usually first Friday; confirm on bls.gov)", "8:30 AM ET");
+// Maintained release dates (confirm on federalreserve.gov and bls.gov). Weekly claims stay on Thursday
+// at 8:30 ET, moved to Wednesday when Thursday is Thanksgiving, Christmas, or New Year's Day.
+// A print is "released" once its clock time has passed, so it is not labeled as still TODAY.
+const RELEASES = [
+  ["2026-12-09", "FOMC decision", "2:00 PM ET", 14 * 60],
+  ["2026-12-10", "CPI", "8:30 AM ET", 8 * 60 + 30],
+  ["2026-12-11", "PPI", "8:30 AM ET", 8 * 60 + 30],
+  ["2026-12-16", "Retail sales", "8:30 AM ET", 8 * 60 + 30],
+  ["2027-01-08", "Nonfarm payrolls", "8:30 AM ET", 8 * 60 + 30],
+  ["2027-01-13", "CPI", "8:30 AM ET", 8 * 60 + 30],
+  ["2027-01-27", "FOMC decision", "2:00 PM ET", 14 * 60],
+  ["2027-03-17", "FOMC decision", "2:00 PM ET", 14 * 60],
+];
+function econ(now = Date.now()) {
+  const ny = nyNow(now), today = new Date(ny.day + "T12:00:00Z"), out = [];
+  const holidayThu = d => { const m = d.getUTCMonth(), dd = d.getUTCDate(); return (m === 10 && dd >= 22 && dd <= 28) || (m === 11 && dd === 25) || (m === 0 && dd === 1); };
+  for (let k = 0; k < 28; k++) {
+    const d = new Date(today.getTime() + k * 864e5);
+    if (d.getUTCDay() !== 4) continue;
+    const rel = holidayThu(d) ? new Date(d.getTime() - 864e5) : d;
+    if (rel < today) continue;
+    out.push({ date: rel.toISOString().slice(0, 10), name: "Jobless claims" + (rel.getTime() !== d.getTime() ? " (moved for the holiday)" : ""), time: "8:30 AM ET", mins: 8 * 60 + 30 });
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5).map(e => ({ ...e, inDays: Math.round((Date.parse(e.date + "T12:00:00Z") - today) / 864e5) }));
+  for (const [date, name, time, mins] of RELEASES) if (date >= ny.day) out.push({ date, name, time, mins });
+  const seen = new Set();
+  return out.filter(e => (seen.has(e.date + e.name) ? false : seen.add(e.date + e.name))).sort((a, b) => a.date.localeCompare(b.date) || a.mins - b.mins).slice(0, 8).map(e => {
+    const inDays = Math.round((Date.parse(e.date + "T12:00:00Z") - Date.parse(ny.day + "T12:00:00Z")) / 864e5);
+    const released = inDays < 0 || (inDays === 0 && ny.mins >= e.mins);
+    return { date: e.date, name: e.name, time: e.time, inDays, released, upcoming: !released };
+  }).filter(e => e.inDays >= 0);
 }
 
 // ---------- regime dial ----------
@@ -357,7 +375,9 @@ async function start(log) {
 function snapshot() {
   const c = cache.credit, b = cache.breadth, g = cache.gamma;
   const L = levels.today ? Object.keys(levels.today.names).sort().map(t => ({ t, sector: sectorOf(t), now: levels.today.names[t], base: levels.base && levels.base.names[t] || null })) : [];
+  const ofiProxy = b && b.spy10 != null ? { label: "SPY 10-session price change, a free proxy and not signed order flow", spy10: b.spy10 } : null;
   return { updatedAt: new Date().toISOString(), ny: nyNow(), credit: c, breadth: b, gamma: g, econ: econ(), dial: dial(c, b, g), swing: swing(b, g),
+           ofi: { configured: !!process.env.UW_API_KEY, reason: process.env.UW_API_KEY ? "UW_API_KEY is set. This build still shows the price proxy until a signed print is stored." : "UW_API_KEY is not configured. Signed order-flow imbalance is unavailable.", proxy: ofiProxy },
            levels: { day: levels.today && levels.today.day, at: levels.today && levels.today.at, baseDay: levels.base && levels.base.day, rows: L }, dataSource: hasAlpaca() ? "alpaca" : "free",
            store: store.mode(), ages: Object.fromEntries(Object.entries(cache.at).map(([k, v]) => [k, v ? Math.round((Date.now() - v) / 1000) : null])), errors: cache.err,
            scheduled, loading: { credit: !!running.credit, breadth: !!running.breadth, gamma: booting || !!running.gamma } };
