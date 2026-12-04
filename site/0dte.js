@@ -34,6 +34,8 @@ function render(d) {
       <label><input id="auto" type="checkbox" checked> refresh 30 s</label>
       ${card.retired ? '<span class="tag red">RETIRED</span>' : '<span class="tag">PAPER</span>'}
     </div>
+    ${s.weekend ? '<div class="banner">Weekend — the market is closed. No read or trades are taken on Saturdays and Sundays.</div>' : ''}
+    ${s.missed ? `<div class="banner retired">${esc(s.missed)}</div>` : ''}
     ${s.waiting ? '<div class="banner">No 10:30 read yet this day. The read freezes on the first chain pass at or after 10:30 ET.</div>' : ''}
     ${card.retired ? `<div class="banner retired">Retired. ${card.failed.map(esc).join("; ")} failed with ${card.count.resolved} resolved shorts.</div>` : ''}
     <h2 class="sec">Scorecard (all days) — fail any line at 100 trades = retire</h2>
@@ -52,8 +54,8 @@ function render(d) {
       ${read.length ? read.slice().sort((a, b) => (b.state === "CAPPED") - (a.state === "CAPPED") || (b.volume || 0) - (a.volume || 0)).map(n => `<tr><td>${esc(n.symbol)}</td><td>${esc(n.state)}</td><td>${esc(n.ctr)}</td><td>${n.lidNet == null ? "—" : num(n.lidNet)}</td><td>${n.floorNet == null ? "—" : num(n.floorNet)}</td><td>${px(n.spot1030)}</td><td>${px(n.lidStrike)}</td><td>${num(n.written)}</td><td>${n.dist == null ? "—" : n.dist.toFixed(2) + "%"}</td><td>${n.vsVwap ? esc(n.vsVwap) + " " + (n.vwapDelta == null ? "" : (n.vwapDelta > 0 ? "+" : "") + n.vwapDelta.toFixed(2)) : "—"}</td><td class="${n.rod > 0 ? "pnlpos" : n.rod < 0 ? "pnlneg" : ""}">${pct(n.rod)}</td><td>${esc(n.state === "NO SIDE" ? (n.why || "No bought−sold side: one poll cannot sign volume. Needs a 09:30 and a 10:30 poll, or UW_API_KEY.") : (n.result || n.sideSource || ""))}</td></tr>`).join("") : '<tr><td colspan="12">No 10:30 read yet this day.</td></tr>'}
     </tbody></table></div>
     <h2 class="sec">By day</h2>
-    <div class="tablewrap"><table class="score"><thead><tr><th>Day</th><th>Resolved</th><th>P&amp;L $</th></tr></thead><tbody>
-      ${by.length ? by.map(x => `<tr><td><button class="daylink" data-day="${esc(x.day)}" type="button">${esc(x.day)}</button></td><td>${x.resolved}</td><td class="${x.pnl > 0 ? "pnlpos" : x.pnl < 0 ? "pnlneg" : ""}">${money(x.pnl)}</td></tr>`).join("") : '<tr><td colspan="3">No session has been stored yet. By-day P&amp;L appears after a paper day is saved.</td></tr>'}
+    <div class="tablewrap"><table class="score"><thead><tr><th>Day</th><th>10:30 read</th><th>Resolved</th><th>P&amp;L $</th></tr></thead><tbody>
+      ${by.length ? by.map(x => `<tr><td><button class="daylink" data-day="${esc(x.day)}" type="button">${esc(x.day)}</button></td><td class="${x.missed ? "fail" : ""}">${x.missed ? "MISSED — server asleep" : x.names + " names · " + x.capped + " CAPPED"}</td><td>${x.resolved}</td><td class="${x.pnl > 0 ? "pnlpos" : x.pnl < 0 ? "pnlneg" : ""}">${money(x.pnl)}</td></tr>`).join("") : '<tr><td colspan="4">No session has been stored yet. By-day P&amp;L appears after a paper day is saved.</td></tr>'}
     </tbody></table></div>`;
   const input = document.getElementById("day");
   input.onchange = () => { day = input.value; load(); };

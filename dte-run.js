@@ -13,6 +13,9 @@ function nyNow(now = Date.now()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now)).map(x => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, mins: +p.hour * 60 + +p.minute };
 }
+// Saturdays and Sundays are never sessions. Nothing is read or stored for them.
+function isWeekend(day) { const w = new Date(day + "T12:00:00Z").getUTCDay(); return w === 0 || w === 6; }
+const MISSED = "No 10:30 read: the server was not running through 09:30–10:30 ET (the free hosting plan puts it to sleep when nobody is using it), so the bought−sold side could not be measured. Nothing was invented; this day has no read and no trades.";
 function etMins(ms) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return +p.hour * 60 + +p.minute;
@@ -53,6 +56,7 @@ function observeNow(chain, clock) {
   const strikes = snapStrikes(chain);
   if (!strikes.length) return;
   const day = chain.today;
+  if (isWeekend(day)) return;
   mem.snaps[day] = mem.snaps[day] || {};
   const point = { mins: clock.mins, spot: chain.spot, strikes };
   const cur = mem.snaps[day][chain.symbol];
@@ -157,12 +161,14 @@ async function finish(clock, log) {
     while (pending.length) { const [c, k] = pending.shift(); observeNow(c, k); }
     mem.lastCycle = new Date().toISOString();
     if (!mem.engineSince) mem.engineSince = mem.lastCycle;
-    if (clock.mins >= 10 * 60 + 30) {
+    if (clock.mins >= 10 * 60 + 30 && !isWeekend(clock.day)) {
       const day = mem.days[clock.day] || (mem.days[clock.day] = { read: null, trades: [], rodFilled: false });
       // A pass that started before 10:30 must not freeze a NO SIDE read. Wait until a snapshot is stamped at or after 10:30, or until noon if the window was missed.
       const ready = cap.windowReady(mem.snaps[clock.day]);
-      if (!day.read && (ready || clock.mins >= 12 * 60)) day.read = buildRead(clock.day);
-      if (day.read && clock.mins >= 10 * 60 + 31) await manage(clock.day, day, clock);
+      if (!day.read && ready) day.read = buildRead(clock.day);
+      // Window missed (server asleep at 09:30 or 10:30): say so. Never build a read from a single late poll.
+      else if (!day.read && clock.mins >= 12 * 60) { day.read = { at: new Date().toISOString(), names: [] }; day.missed = MISSED; }
+      if (day.read && !day.missed && clock.mins >= 10 * 60 + 31) await manage(clock.day, day, clock);
     }
     const keep = new Set(Object.keys(mem.days).concat([clock.day]));
     for (const d of Object.keys(mem.snaps)) if (!keep.has(d) && d < clock.day) delete mem.snaps[d];
@@ -196,14 +202,16 @@ function snapshot(day) {
       to: span.at(-1) || null,
       expiring: d.read ? d.read.names.length : 0,
       capped: d.read ? d.read.names.filter(n => n.state === "CAPPED").length : 0,
-      waiting: !d.read && key === clock.day && clock.mins < 10 * 60 + 30,
+      waiting: !d.read && key === clock.day && !isWeekend(key) && clock.mins < 10 * 60 + 30,
+      missed: d.missed || null,
+      weekend: isWeekend(key),
     },
     trades: d.trades || [],
     read: d.read ? d.read.names : [],
     byDay: Object.keys(mem.days).sort().reverse().map(k => {
       const x = mem.days[k];
       const res = (x.trades || []).filter(t => t.resolved);
-      return { day: k, resolved: res.length, pnl: res.reduce((n, t) => n + (t.pnl || 0), 0), capped: x.read ? x.read.names.filter(n => n.state === "CAPPED").length : 0 };
+      return { day: k, resolved: res.length, pnl: res.reduce((n, t) => n + (t.pnl || 0), 0), capped: x.read ? x.read.names.filter(n => n.state === "CAPPED").length : 0, names: x.read ? x.read.names.length : 0, missed: !!x.missed };
     }),
   };
 }
@@ -218,6 +226,13 @@ async function start(log) {
       mem.engineSince = d.engineSince || null;
       mem.lastCycle = d.lastCycle || null;
       mem.days = d.days || {};
+      for (const k of Object.keys(mem.days)) {
+        const x = mem.days[k];
+        if (isWeekend(k)) { delete mem.days[k]; continue; }
+        // Older days whose read was frozen from one poll: every name NO SIDE and no trade. Mark them as missed.
+        const names = (x.read && x.read.names) || [];
+        if (!x.missed && !(x.trades || []).length && names.every(n => n.state === "NO SIDE")) { x.missed = MISSED; if (x.read) x.read.names = []; }
+      }
       mem.snaps = d.snaps || {};
       if (log) log("dte paper: restored " + Object.keys(mem.days).length + " days");
     }
