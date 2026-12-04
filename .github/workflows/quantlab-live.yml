@@ -1,8 +1,8 @@
 name: quantlab-live
-# Live paper trading for the Quant Lab's Statistical Arbitrage Lab during US market
+# Forward paper trading of Strategy A vs B runs (Quant Lab) during US market
 # hours (09:30–16:00 ET = 20:00–02:30 IST). One start covers the whole session: two
 # chained jobs (GitHub allows 6 h per job). The engine waits for the open, polls
-# quotes about once a minute and stops after the close. Paper only — no orders.
+# quotes about once a minute and stops after the close; exits at once when no A-vs-B run is active. Paper only.
 on:
   schedule:
     - cron: '20 13 * * 1-5'
