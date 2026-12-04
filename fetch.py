@@ -39,3 +39,22 @@ for name, srcs in jobs.items():
     with open(f"data/{name}.csv", "w", newline="") as fh:
         w = csv.writer(fh); w.writerow(["Date", "Open", "High", "Low", "Close"]); w.writerows(rows)
     print(name, len(rows), rows[0][0], rows[-1][0], "source", i)
+
+# --- stock universe for Pullback-Squeeze Weekly Long ---
+TICKERS = """AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO AMD NFLX ORCL CRM ADBE INTC CSCO QCOM TXN MU AMAT
+LRCX KLAC SHOP PLTR UBER ABNB SNOW COIN PANW CRWD NOW INTU JPM BAC WFC GS MS C V MA PYPL
+UNH JNJ PFE MRK ABBV LLY AMGN GILD BMY CVS WMT COST HD LOW TGT NKE SBUX MCD KO PEP PG
+DIS XOM CVX COP BA CAT DE GE HON LMT RTX UPS FDX T VZ""".split()
+os.makedirs("data/stocks", exist_ok=True)
+for t in TICKERS:
+    rows = None
+    for f in (lambda: yahoo(t), lambda: stooq(t.lower() + ".us")):
+        try:
+            rows = f(); break
+        except Exception as e:
+            print(t, "failed:", e)
+        time.sleep(0.5)
+    if rows:
+        with open(f"data/stocks/{t}.csv", "w", newline="") as fh:
+            w = csv.writer(fh); w.writerow(["Date", "Open", "High", "Low", "Close"]); w.writerows(rows)
+        print(t, len(rows), rows[0][0])
