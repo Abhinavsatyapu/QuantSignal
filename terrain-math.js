@@ -141,7 +141,7 @@ function flowOf(base, now, spot) {
     const d = (nc * r.cd + np * r.pd) * 100 * spot;         // $ delta
     const g = (nc * r.cg + np * r.pg) * 100 * spot * spot * 0.01;
     custDelta += d; custGamma += g; if (r.K >= spot) custGammaAbove += g;
-    perK.push({ K: r.K, g });
+    perK.push({ K: r.K, g, nc, np, cg: r.cg, pg: r.pg, cd: r.cd, pd: r.pd });
   }
   return { custDelta, custGamma, custGammaAbove, callsNet, putsNet, perK, signed };
 }
@@ -236,4 +236,39 @@ function ivBuckets(chain, nowMs) {
   return { front: f, mid: m, back: k, term: f != null && k ? f / k : null };
 }
 
-module.exports = { BAND, PUSH, PUSH_BY, DECIDE_AFTER, DISLOCATED, RULE_BAR, ladderOf, flipOf, featuresOf, readTerrain, flowOf, rewriteOf, vwap, findPush, expectedShare, verdictOf, forwardCount, ivBuckets, median };
+// Per-expiry book: net dealer $Γ, biggest strike, OI split, ATM IV and the 1-σ expected range to that expiry.
+function expiriesOf(chain, nowMs, max = 6) {
+  const S = chain.spot, by = new Map();
+  for (const o of chain.legs || []) {
+    if (!o.expIso || !(o.K > 0)) continue;
+    const T = yearsTo(o.expIso, nowMs); if (T <= 0) continue;
+    const e = by.get(o.expIso) || { exp: o.expIso, T, net: 0, strikes: new Map(), ivs: [] };
+    const b = bs(S, o.K, T, o.iv); const g = Number.isFinite(o.gamma) && o.gamma > 0 ? o.gamma : b ? b.gamma : 0;
+    const d = g * (o.oi || 0) * 100 * S * S * 0.01;
+    e.net += o.cp === "C" ? d : -d;
+    const k = e.strikes.get(o.K) || { K: o.K, c: 0, p: 0, g: 0 };
+    if (o.cp === "C") k.c += o.oi || 0; else k.p += o.oi || 0;
+    k.g += d; e.strikes.set(o.K, k);
+    if (o.iv > 0 && Math.abs(o.K / S - 1) <= 0.03) e.ivs.push(o.iv);
+    by.set(o.expIso, e);
+  }
+  return [...by.values()].sort((a, b) => a.exp.localeCompare(b.exp)).slice(0, max).map(e => {
+    const big = [...e.strikes.values()].sort((a, b) => b.g - a.g)[0];
+    const iv = median(e.ivs);
+    const move = iv ? iv * Math.sqrt(e.T) * 100 : null;
+    return { exp: e.exp, dte: Math.max(0, Math.round(e.T * 365)), net: e.net, strike: big ? { K: big.K, dist: (big.K / S - 1) * 100, c: big.c, p: big.p } : null, iv: iv ? iv * 100 : null, range: move == null ? null : { pct: move, lo: S * (1 - move / 100), hi: S * (1 + move / 100) } };
+  });
+}
+
+// Contract-level open interest (±8 %, ≤ 45 days) for the overnight ΔOI file.
+function oiMap(chain, nowMs) {
+  const out = {};
+  for (const o of chain.legs || []) {
+    if (!o.expIso || !(o.K > 0) || Math.abs(o.K / chain.spot - 1) > 0.08) continue;
+    if (yearsTo(o.expIso, nowMs) * 365 > 45) continue;
+    out[o.expIso + "|" + o.cp + "|" + o.K] = o.oi || 0;
+  }
+  return out;
+}
+
+module.exports = { oiMap, expiriesOf, BAND, PUSH, PUSH_BY, DECIDE_AFTER, DISLOCATED, RULE_BAR, ladderOf, flipOf, featuresOf, readTerrain, flowOf, rewriteOf, vwap, findPush, expectedShare, verdictOf, forwardCount, ivBuckets, median };

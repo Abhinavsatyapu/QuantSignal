@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tree — paper</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/zone-book.css">
+<style>
+body{background:#0c1016}
+.engine{font:13px/1.45 "IBM Plex Mono",ui-monospace,Menlo,monospace}
+html.embed header.top{display:none}
+.score{width:100%;border-collapse:collapse;font-size:12px;min-width:860px}
+.score th,.score td{padding:6px 8px;border-bottom:1px solid #243041;text-align:left;vertical-align:top}
+.score th{color:#8b97a8;font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.pos{color:#3dce86}.neg{color:#ff8d96}.dim{color:#7d8a9b}
+h2.sec{margin:18px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:#9aa6b5}
+.tablewrap{overflow-x:auto}
+.box{border:1px solid #2a3a50;background:#101924;border-radius:8px;padding:10px 12px;font:13px/1.6 "IBM Plex Sans",sans-serif;color:#dbe4ee}
+.tag{display:inline-block;border:1px solid #3a4a60;border-radius:10px;padding:0 8px;font-size:10px}
+.LONG{color:#3dce86;border-color:#2f7f6b}.SHORT{color:#ff8d96;border-color:#b8434b}.OFF{color:#e6b15c;border-color:#8a6a2b}
+.note{color:#9aa6b5;font:12px/1.55 "IBM Plex Sans",sans-serif;max-width:1150px}
+</style>
+</head>
+<body class="engine">
+<header class="top">
+  <div class="brand"><h1>Tree — PAPER · nothing is sent to a broker · read only</h1><small>Live · paper</small></div>
+  <div class="meta"><a class="back" href="/orderflow">Order Flow</a><a class="back" href="/">Portal</a><a class="back" href="/logout">Sign out</a></div>
+</header>
+<main id="app"><p class="skeleton">Loading the tree…</p></main>
+<script>
+"use strict";
+if (new URLSearchParams(location.search).get("embed") === "1") document.documentElement.classList.add("embed");
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n2 = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(2);
+const bp = v => v == null || !Number.isFinite(+v) ? "—" : (v > 0 ? "+" : "") + Math.round(v);
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const hm = m => m == null ? "—" : String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+function render(d) {
+  const L = d.live || {}, q = L.qqq, rows = L.rows || [];
+  const trees = rows.filter(r => r.tree);
+  const sum = trees.reduce((s, r) => s + r.tree.bp, 0), units = trees.reduce((s, r) => s + r.tree.units, 0);
+  $("#app").innerHTML = `
+  <p class="note"><b>What this is.</b> A recursive-adds tree followed live on ${esc((d.tickers || []).join(", "))}. <b>Day gate:</b> QQQ UP = prior close &gt; EMA 8 &gt; EMA 21, DOWN = prior close &lt; EMA 8 &lt; EMA 21, else MIXED. Longs on UP / MIXED days for tickers that opened above their prior-day high; shorts on DOWN days for tickers that did not. <b>Entry</b> after 09:40 on the first close beyond the 09:30–09:40 range with the signed tape agreeing. <b>Adds</b> one unit each further 0.5 × swing (20-session average daily range), max 3. <b>Exits</b>, all units together: a trailing stop 1 swing from the best price, a tape exit (a heavy 15 minutes mostly signed against the position), or 15:55. Order-book exits need a Level-2 feed that is not connected; the tape exit stands in for them. This page is the forward count; replays use 5-minute bars and are context only.</p>
+  <div class="box"><b style="font-size:18px">${esc(L.day || "—")}</b> ${L.through ? "LIVE · through " + hm(L.through) : "waiting for the session"}<br>
+   QQQ daily state <span class="tag ${q ? (q.state === "DOWN" ? "SHORT" : "LONG") : ""}">${esc(q ? q.state : "—")}</span> ${q ? `prior close ${n2(q.close)} · EMA 8 ${n2(q.e8)} · EMA 21 ${n2(q.e21)} (as of ${esc(q.asOf)})` : ""} · <b>${q ? (q.state === "DOWN" ? "short day: shorts on tickers that did not open above their prior high" : "long day: longs on tickers that opened above their prior high, no shorts") : ""}</b><br>
+   Today: <b>${trees.length}</b> trees · ${trees.filter(r => r.tree.open).length} open · ${units} units · won ${trees.filter(r => !r.tree.open && r.tree.bp > 0).length} / lost ${trees.filter(r => !r.tree.open && r.tree.bp <= 0).length} · result <b class="${cls(sum)}">${bp(sum)} bp</b></div>
+
+  <h2 class="sec">Tickers — day gate and readings at the open</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Ticker</th><th>Gate</th><th>Why</th><th>Open</th><th>Prior high</th><th>Last</th><th>Day bp</th><th>Swing bp</th><th>IV dial</th><th>Dealer score</th></tr></thead><tbody>
+   ${rows.length ? rows.map(r => `<tr><td><b>${esc(r.symbol)}</b></td><td><span class="tag ${esc(r.gate)}">${esc(r.gate)}</span></td><td>${esc(r.why)}</td><td>${n2(r.open)}</td><td>${n2(r.priorHigh)}</td><td>${n2(r.last)}</td><td class="${cls(r.dayBp)}">${bp(r.dayBp)}</td><td>${bp(r.swing).replace("+", "")}</td><td>${n2(r.ivDial)}</td><td>${n2(r.dealerScore)}</td></tr>`).join("") : '<tr><td colspan="10">Fills from 09:30 ET on trading days.</td></tr>'}
+  </tbody></table></div>
+  <p class="note">IV dial = front ATM IV now ÷ its average over the stored sessions (a range reading, not a rule). Dealer score = the terrain book's ±3% score at the first poll.</p>
+
+  <h2 class="sec">Trades — this session</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Ticker</th><th>Side</th><th>Entries</th><th>Units</th><th>Exit</th><th>Why</th><th>Result bp</th><th>Per unit</th></tr></thead><tbody>
+   ${trees.length ? trees.map(r => `<tr><td><b>${esc(r.symbol)}</b></td><td><span class="tag ${r.tree.side}">${r.tree.side}</span></td><td>${r.tree.entries.map(e => hm(e.mins) + " @ " + n2(e.px)).join(" · ")}</td><td>${r.tree.units}</td><td>${hm(r.tree.exit.mins)} @ ${n2(r.tree.exit.px)}</td><td>${esc(r.tree.why)}</td><td class="${cls(r.tree.bp)}">${bp(r.tree.bp)}</td><td>${r.tree.perUnit.map(bp).join(" / ")}</td></tr>`).join("") : '<tr><td colspan="8">No trade so far on this session.</td></tr>'}
+  </tbody></table></div>
+  ${rows.some(r => r.shadow) ? `<p class="note">Shadow (outside the gate, not counted): ${rows.filter(r => r.shadow).map(r => esc(r.symbol) + " " + r.shadow.side + " " + bp(r.shadow.bp) + " bp").join(" · ")}</p>` : ""}
+
+  <h2 class="sec">Record — forward rows are written at 15:56 ET; replays rebuild once a day</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th></th><th>Sessions</th><th>Days</th><th>Trades</th><th>Won</th><th>Units</th><th>bp a unit</th><th>Total bp</th><th>Worst session</th></tr></thead><tbody>
+   ${(d.record || []).map(r => `<tr><td>${/FORWARD/.test(r.name) ? "<b>" + esc(r.name) + "</b>" : esc(r.name)}</td><td>${r.sessions ? esc(r.sessions[0]) + " → " + esc(r.sessions[1]) : "—"}</td><td>${r.days}</td><td>${r.trades}</td><td>${r.trades ? Math.round(r.won) + "%" : "—"}</td><td>${r.units ?? "—"}</td><td class="${cls(r.bpUnit)}">${bp(r.bpUnit)}</td><td class="${cls(r.total)}">${bp(r.total)}</td><td class="${cls(r.worst)}">${bp(r.worst)}</td></tr>`).join("")}
+  </tbody></table></div>
+  <p class="note">${esc(d.bar || "")}</p>
+  ${(d.errors || []).length ? `<details><summary class="dim">feed notes</summary><p class="dim">${d.errors.map(esc).join("<br>")}</p></details>` : ""}`;
+}
+async function load() {
+  try { const r = await fetch("/api/tree"); if (r.status === 401) return (top || window).location.assign("/"); render(await r.json()); }
+  catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)}</div>`); }
+}
+load(); setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

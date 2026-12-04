@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RVOL &amp; Order Flow</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/zone-book.css">
+<style>
+body{background:#0c1016}
+.engine{font:13px/1.45 "IBM Plex Mono",ui-monospace,Menlo,monospace}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 6px;position:sticky;top:0;background:#0c1016;padding:6px 0;z-index:5}
+.tabs a{border:1px solid #314056;border-radius:8px;padding:6px 12px;color:#cfe3ff;text-decoration:none;font-size:12px}
+.tabs a.on{background:#18324f;border-color:#4a7fe0}
+.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;color:#9aa6b5;font-size:12px;margin:8px 0}
+.tools input{background:#10161e;border:1px solid #314056;border-radius:8px;padding:6px 8px;color:#e7edf5;font:inherit;width:90px;text-transform:uppercase}
+button.go{background:#18324f;border:1px solid #2f5a86;color:#cfe3ff;border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
+.score{width:100%;border-collapse:collapse;font-size:12px;min-width:760px}
+.score th,.score td{padding:5px 8px;border-bottom:1px solid #243041;text-align:left;vertical-align:top;white-space:nowrap}
+.score th{color:#8b97a8;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.pos{color:#3dce86}.neg{color:#ff8d96}.dim{color:#7d8a9b}.warn{color:#e6b15c}
+h2.sec{margin:18px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:#9aa6b5}
+.tablewrap{overflow-x:auto}
+.pill{display:inline-block;border:1px solid #3a4a60;border-radius:10px;padding:0 7px;font-size:10px}
+.ok{color:#3dce86;border-color:#2f7f6b}.no{color:#7d8a9b}
+.strip{display:flex;gap:10px;flex-wrap:wrap}.strip>div{border:1px solid #263345;border-radius:8px;padding:6px 10px;font-size:12px}
+iframe{width:100%;border:0;min-height:85vh;background:#0c1016}
+.note{color:#9aa6b5;font:12px/1.5 "IBM Plex Sans",sans-serif;max-width:1150px}
+.dots{display:flex;gap:4px;flex-wrap:wrap;font-size:10px}.dots span{border:1px solid #263345;border-radius:6px;padding:2px 5px}
+</style>
+</head>
+<body class="engine">
+<header class="top">
+  <div class="brand"><h1>RVOL &amp; Order Flow — read only</h1><small>Live · paper · no orders</small></div>
+  <div class="meta"><a class="back" href="/">Portal</a><a class="back" href="/zone">Gex</a><a class="back" href="/0dte">0DTE</a><a class="back" href="/logout">Sign out</a></div>
+</header>
+<nav class="tabs" id="tabs">
+  <a href="#flow" data-t="flow">Order Flow</a><a href="#walls" data-t="walls">Wall &amp; Floor</a><a href="#map" data-t="map">Map</a><a href="#gai" data-t="gai">GAI</a><a href="#tree" data-t="tree">Tree</a>
+</nav>
+<main id="app"><p class="skeleton">Loading…</p></main>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n2 = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(2);
+const pct = v => v == null || !Number.isFinite(+v) ? "—" : (v > 0 ? "+" : "") + (+v).toFixed(2) + "%";
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const big = v => { if (v == null || !Number.isFinite(+v)) return "—"; const a = Math.abs(v), s = v < 0 ? "−" : v > 0 ? "+" : ""; return s + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(0) + "k" : a.toFixed(0)); };
+const hm = m => m == null ? "—" : String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const yes = (b, t) => `<span class="pill ${b ? "ok" : "no"}">${b ? "✓" : "·"} ${t}</span>`;
+let tab = location.hash.slice(1) || "flow", sym = new URLSearchParams(location.search).get("symbol") || "", timer = null;
+
+function frame(src) { $("#app").innerHTML = `<iframe src="${src}" title="${esc(tab)}"></iframe>`; }
+function show() {
+  document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
+  if (timer) { clearInterval(timer); timer = null; }
+  const q = sym ? "&symbol=" + encodeURIComponent(sym) : "";
+  if (tab === "walls") return frame("/walls?embed=1" + q);
+  if (tab === "map") return frame("/terrain?view=map&embed=1" + q);
+  if (tab === "gai") return frame("/terrain?view=gai&embed=1" + q);
+  if (tab === "tree") return frame("/tree?embed=1");
+  load(); timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+}
+window.addEventListener("hashchange", () => { tab = location.hash.slice(1) || "flow"; show(); });
+
+async function load() {
+  try {
+    const r = await fetch("/api/flow?view=flow" + (sym ? "&symbol=" + encodeURIComponent(sym) : ""), { headers: { accept: "application/json" } });
+    if (r.status === 401) return location.assign("/");
+    render(await r.json());
+  } catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)}</div>`); }
+}
+function render(d) {
+  if (tab !== "flow") return;
+  const f = d.focus, scan = d.scan || [], g = d.gates || {};
+  $("#app").innerHTML = `
+  <p class="note">Signed volume per 5-minute interval with running totals from 09:30, same-slot RVOL against the prior 20 sessions, and a live candidate scan. Descriptive — it says who has been doing the work, not what comes next. ${esc(d.notAvailable || "")}</p>
+  <div class="tools"><span>scan ${esc(d.scanAt ? new Date(d.scanAt).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false }) + " ET" : "waiting for the session (09:35–16:05 ET)")}</span>
+    <label>ticker <input id="sym" value="${esc(d.symbol || "")}"></label><button class="go" id="go">show</button><span class="dim">re-reads every 60 s · scan every 2 min</span></div>
+  ${d.error ? `<div class="banner">${esc(d.error)}</div>` : ""}
+  ${(d.market || []).length ? `<div class="strip">${d.market.map(m => `<div><b>${esc(m.symbol)}</b> ${n2(m.px)} <span class="${cls(m.dayChg)}">${pct(m.dayChg)}</span> · tape since 09:30 <b class="${cls(m.cumSig)}">${big(m.cumSig)}</b> · last 5 min ${n2(m.rvol)}× normal · ${esc(m.brk)}</div>`).join("")}</div>` : ""}
+
+  <h2 class="sec">Candidates — 5-min gate (RVOL ≥ ${g.rvol5}× and z ≥ ${g.z5} vs same slot) · 1-min confirm (≥ ${g.confirm1}×, same direction) · day stacking (≥ ${g.stack}×) · PDH/PDL · side</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Sym</th><th>Last</th><th>Day</th><th>Bar</th><th>RVOL 5m</th><th>z</th><th>Gates</th><th>Stack</th><th>PDH/PDL</th><th>Side</th><th>Tape since 09:30</th><th>Adverse wave 60m</th></tr></thead><tbody>
+  ${scan.length ? scan.slice(0, 40).map(r => `<tr><td><button class="go" data-s="${esc(r.symbol)}">${esc(r.symbol)}</button></td><td>${n2(r.px)}</td><td class="${cls(r.dayChg)}">${pct(r.dayChg)}</td><td>${hm(r.at)}</td><td class="${r.rvol >= g.rvol5 ? "pos" : ""}">${n2(r.rvol)}×</td><td>${n2(r.z)}</td><td>${yes(r.gate, "5m")} ${yes(r.confirm, "1m")} ${yes(r.stack, "stack")}</td><td>${n2(r.stackX)}×</td><td>${esc(r.brk)}</td><td class="${r.side === "LONG" ? "pos" : r.side === "SHORT" ? "neg" : "dim"}">${esc(r.side)}</td><td class="${cls(r.cumSig)}">${big(r.cumSig)}</td><td>${pct(r.adverse).replace("+", "")}${r.adverseX != null ? " · " + n2(r.adverseX) + "× a 5m bar" : ""}</td></tr>`).join("") : '<tr><td colspan="12">The scan runs every 2 min from 09:35 to 16:05 ET on trading days. Outside those hours the last session is shown per ticker below.</td></tr>'}
+  </tbody></table></div>
+
+  ${f ? `<h2 class="sec">${esc(f.symbol)} — by 5-minute interval · PDH ${n2(f.pdh)} · PDL ${n2(f.pdl)} · prior close ${n2(f.prevClose)} · RVOL base ${f.sessions || 0} sessions</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Interval</th><th>Price</th><th>Walls (call / put)</th><th>Vol</th><th>RVOL</th><th>Signed vol</th><th>Running</th><th>Read</th><th>$Γ at spot</th><th>Δ$Γ</th></tr></thead><tbody>
+  ${(f.rows || []).length ? f.rows.slice().reverse().map(r => `<tr><td>${hm(r.mins)}–${hm(r.mins + 5)}</td><td>${n2(r.close)}</td><td>${r.cw != null ? n2(r.cw) + " / " + n2(r.pw) : "—"}</td><td>${big(r.volume).replace("+", "")}</td><td class="${r.rvol >= 2 ? "pos" : ""}">${n2(r.rvol)}×</td><td class="${cls(r.sig)}">${big(r.sig)}</td><td class="${cls(r.cumSig)}">${big(r.cumSig)}</td><td>${esc(r.read)}</td><td class="${cls(r.gamma)}">${big(r.gamma)}</td><td class="${cls(r.dGamma)}">${big(r.dGamma)}</td></tr>`).join("") : '<tr><td colspan="10">No regular-session bars yet today.</td></tr>'}
+  </tbody></table></div>
+  <h2 class="sec">Expiries — net dealer $Γ per 1% move, biggest strike, 1-σ expected range</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Expiry</th><th>DTE</th><th>Net $Γ</th><th>Biggest strike</th><th>ATM IV</th><th>Expected range</th></tr></thead><tbody>
+  ${(f.expiries || []).length ? f.expiries.map(e => `<tr><td>${esc(e.exp)}</td><td>${e.dte}</td><td class="${cls(e.net)}">${big(e.net)}</td><td>${e.strike ? n2(e.strike.K) + " (" + pct(e.strike.dist) + ", " + big(e.strike.c).replace("+", "") + "c / " + big(e.strike.p).replace("+", "") + "p)" : "—"}</td><td>${n2(e.iv)}</td><td>${e.range ? "±" + n2(e.range.pct) + "% · " + n2(e.range.lo) + "–" + n2(e.range.hi) : "—"}</td></tr>`).join("") : '<tr><td colspan="6">No option book for this name yet (the chain monitor covers its own list).</td></tr>'}
+  </tbody></table></div>
+  <h2 class="sec">Gamma by session — sign of the book (+ long / − short dealer gamma), last 20 sessions</h2>
+  <div class="dots">${(f.gammaSessions || []).length ? f.gammaSessions.map(x => `<span class="${x.norm > 0 ? "pos" : "neg"}">${esc(x.day.slice(5))} ${x.norm > 0 ? "+γ" : "−γ"}</span>`).join("") : '<span class="dim">No stored sessions for this name yet.</span>'}</div>` : ""}
+  ${(d.scanErrors || []).length ? `<details><summary class="dim">feed notes (${d.scanErrors.length})</summary><p class="dim">${d.scanErrors.map(esc).join("<br>")}</p></details>` : ""}`;
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { sym = b.dataset.s; load(); scrollTo({ top: 0 }); });
+  $("#go").onclick = () => { sym = $("#sym").value.trim().toUpperCase(); load(); };
+  $("#sym").onkeydown = e => { if (e.key === "Enter") $("#go").click(); };
+}
+show();
+</script>
+</body>
+</html>

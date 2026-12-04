@@ -38,11 +38,17 @@ function observe(chain) {
     const b = S.books[chain.symbol] || (S.books[chain.symbol] = { reads: [] });
     const point = { mins: p.mins, at: new Date(now).toISOString(), spot: chain.spot, rows, flip: flip && flip.flip, netAtSpot: flip && flip.netAtSpot, source: chain.source };
     b.last = point;
-    if (!b.morning) b.morning = { mins: p.mins, spot: chain.spot, rows: slim(rows) };          // first poll of the day = after the morning OI file
+    if (!b.morning) b.morning = { mins: p.mins, spot: chain.spot, rows: slim(rows), oi: M.oiMap(chain, now) };          // first poll of the day = after the morning OI file
     if (p.mins >= 570 && !b.base930) b.base930 = point;                                       // flow baseline
-    b.reads.push({ mins: p.mins, spot: chain.spot, terrain: read.terrain, loc: read.loc, score: read.score, aboveKind: read.above && read.above.kind, aboveDist: read.aboveDist, flip: read.flip });
+    let lid = null, floor = null;
+    if (b.base930) { const f = M.flowOf(b.base930.rows, rows, chain.spot); lid = 0; floor = 0; for (const k of f.perK) { if (k.K > chain.spot) lid += k.nc; else if (k.K < chain.spot) floor += k.np; } }
+    b.reads.push({ mins: p.mins, spot: chain.spot, net: flip && flip.netAtSpot, cw: read.callWall, pw: read.putWall, lid, floor, terrain: read.terrain, loc: read.loc, score: read.score, aboveKind: read.above && read.above.kind, aboveDist: read.aboveDist, flip: read.flip });
     if (b.reads.length > 120) b.reads.splice(0, b.reads.length - 120);
-    if (p.mins >= 930 && p.mins <= 975) S.closes[chain.symbol] = { day: p.day, spot: chain.spot, rows: slim(rows), mins: p.mins };
+    if (p.mins >= 930 && p.mins <= 975) {
+      const fl = b.base930 ? M.flowOf(b.base930.rows, rows, chain.spot).perK.map(k => ({ K: k.K, nc: k.nc, np: k.np })) : [];
+      S.closes[chain.symbol] = { day: p.day, spot: chain.spot, rows: slim(rows), mins: p.mins, oi: M.oiMap(chain, now), flow: fl };
+    }
+    b.expiries = M.expiriesOf(chain, now);
     const iv = M.ivBuckets(chain, now);
     if (iv.front != null || iv.back != null) {
       const h = (S.iv[chain.symbol] || []).filter(x => x.day !== p.day);
@@ -163,7 +169,7 @@ async function save() {
   saving = true; dirty = false;
   try {
     const books = {};
-    for (const [k, b] of Object.entries(S.books)) books[k] = { last: b.last, base930: b.base930, morning: b.morning, reads: b.reads };
+    for (const [k, b] of Object.entries(S.books)) books[k] = { last: b.last, base930: b.base930, morning: b.morning, reads: b.reads, expiries: b.expiries };
     await store.saveCache("terrain", { ...S, books }, Date.now());
   } catch (e) { S.errors.save = e.message; } finally { saving = false; }
 }
@@ -248,4 +254,4 @@ const RULES = "Terrain = per-strike dealer gamma from open interest (call $Γ �
   "SETUP = AMPLIFIED + BUILT + HELD + quality. TRAP = a valley lid within 1 % above, or built but not held. UNSUPPORTED = no build. " +
   "Forward = decision price to 15:55 close, MAE and best extension. Nothing is a rule until a verdict has n ≥ 25 with median close > +0.75 % and ≥ 60 % up. Paper only. No orders.";
 
-module.exports = { start, observe, cycle, snapshot, _S: S };
+module.exports = { start, observe, cycle, snapshot, minuteBars, _S: S };

@@ -12,7 +12,7 @@
 //   GRIDS_URL, GRIDS_PORTAL_KEY — link the grids bot. The panels load on open.
 //   OMS_BROKER=sim — force the built-in paper broker even when Alpaca keys are set
 //   UPSTREAM — ChatGPT data service for routes this server does not answer itself
-const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
+const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), flow = require("./flow"), tree = require("./tree"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
@@ -27,7 +27,7 @@ const valid = c => { if (!c) return false; const i = c.lastIndexOf("."); const v
   const ok = c.length === sign(v).length && crypto.timingSafeEqual(Buffer.from(c), Buffer.from(sign(v))); return ok && Number(v) > Date.now(); };
 const cookie = req => Object.fromEntries((req.headers.cookie || "").split(";").map(s => s.trim().split("=")).filter(a => a[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join("="))]));
 const eq = (a, b) => { const x = crypto.createHash("sha256").update(a).digest(), y = crypto.createHash("sha256").update(b).digest(); return crypto.timingSafeEqual(x, y); };
-const sec = { "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
+const sec = { "X-Frame-Options": "SAMEORIGIN", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
 function sourcePage(report) {
   const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const rows = (report.feeds || []).map(f => `<tr><td>${esc(f.name)}</td><td>${f.ok ? "up" : "down"}</td><td>${esc(f.detail)}</td><td>${f.ms == null ? "" : f.ms + " ms"}</td><td>${esc(f.error || "")}</td></tr>`).join("") || `<tr><td colspan="5">No feed has been checked yet.</td></tr>`;
@@ -340,6 +340,11 @@ http.createServer((req, res) => {
     if (url.pathname.startsWith("/api/")) { res.writeHead(401, { ...sec, "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: "Sign in required" })); } res.writeHead(200, { ...sec, "Content-Type": "text/html; charset=utf-8" }); return res.end(login()); }
   if (url.pathname.startsWith("/api/oms/")) return oms.handle(req, res, url);
   if (url.pathname === "/api/zone") { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify(zone.snapshot())); }
+  if (url.pathname === "/api/flow") {
+    return flow.snapshot(url.searchParams.get("view"), url.searchParams.get("symbol")).then(v => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(v)); })
+      .catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message })); });
+  }
+  if (url.pathname === "/api/tree") { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify(tree.snapshot())); }
   if (url.pathname === "/api/terrain") {
     return terrain.snapshot(url.searchParams.get("symbol")).then(v => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(v)); })
       .catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message })); });
@@ -386,7 +391,7 @@ http.createServer((req, res) => {
   res.writeHead(200, { ...sec, "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
 }).listen(PORT, "0.0.0.0", () => { setTimeout(upstreamCheck, 5000); console.log("QuantSignal on :" + PORT); if (process.env.PORTAL !== "off") portal.start(m => console.log(new Date().toISOString(), m)); if (process.env.ZONE !== "off") zone.start(m => console.log(new Date().toISOString(), m)); if (process.env.BOOKS !== "off") { dte.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("dte start failed: " + e.message)); books.start(m => console.log(new Date().toISOString(), m)); } oms.start().catch(e => console.log("oms start failed: " + e.message));
-  if (process.env.BOOKS !== "off") { terrain.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("terrain start failed: " + e.message)); require("./zone").setChainHook(c => terrain.observe(c)); }
+  if (process.env.BOOKS !== "off") { terrain.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("terrain start failed: " + e.message)); require("./zone").setChainHook(c => terrain.observe(c)); flow.start(m => console.log(new Date().toISOString(), m)); tree.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("tree start failed: " + e.message)); }
   keepAwake(); });
 
 // Keep-awake (owner request): on weekdays 04:00–20:30 ET the server requests its own public /health every

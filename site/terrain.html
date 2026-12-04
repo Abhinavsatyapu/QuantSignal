@@ -31,6 +31,7 @@ h2.sec{margin:20px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.two>div{border:1px solid #263345;border-radius:8px;padding:8px 10px;font-size:12px}
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px;font-size:12px;margin-top:8px}
 .tablewrap{overflow-x:auto}
+html.embed header.top{display:none}
 svg text{font-family:"IBM Plex Mono",monospace}
 @media(max-width:700px){.two{grid-template-columns:1fr}}
 </style>
@@ -43,7 +44,9 @@ svg text{font-family:"IBM Plex Mono",monospace}
 <main id="app"><p class="skeleton">Loading the terrain…</p></main>
 <script>
 "use strict";
-let focus = new URLSearchParams(location.search).get("symbol") || "", timer = null, lastOk = 0;
+const QS = new URLSearchParams(location.search), VIEW = QS.get("view") || "all", EMBED = QS.get("embed") === "1";
+let focus = QS.get("symbol") || "", timer = null, lastOk = 0;
+if (EMBED) document.documentElement.classList.add("embed");
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const n2 = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(2);
@@ -102,7 +105,7 @@ function render(d) {
     above: ${esc(feat(b.above))}<br>below: ${esc(feat(b.below))}<br>
     <span class="dim">score ${n2(b.score)} · flip ${n2(b.flip)} · book ${big(b.book)}${b.rewrite ? " · " + esc(b.rewrite) : ""}</span></div>`).join("")}</div>
 
-  ${f ? `<h2 class="sec">2 · Map — ${esc(f.symbol)} dealer book now (${esc(stamp(f.at))}, ${esc(f.source || "chain")})</h2>
+  ${VIEW !== "gai" && f ? `<h2 class="sec">2 · Map — ${esc(f.symbol)} dealer book now (${esc(stamp(f.at))}, ${esc(f.source || "chain")})</h2>
   <div class="read"><b>READ.</b> ${esc(f.symbol)} is ${esc(f.read.loc.toLowerCase())} at ${n2(f.spot)}${f.read.flip ? (f.spot >= f.read.flip ? ", above" : ", below") + " the flip " + n2(f.read.flip) : ""}. Terrain <b>${esc(f.read.terrain)}</b> — ${f.read.terrain === "AMPLIFIED" ? "dealer hedging adds to moves here" : f.read.terrain === "PINNED" ? "dealer hedging leans against moves here" : "no strong dealer lean"}. Next above: ${esc(feat({ ...f.read.above, dist: f.read.aboveDist }.kind ? { ...f.read.above, dist: f.read.aboveDist } : null))}. Next below: ${esc(feat({ ...f.read.below, dist: f.read.belowDist }.kind ? { ...f.read.below, dist: f.read.belowDist } : null))}.${f.rewrite ? " Overnight file: <b>" + esc(f.rewrite.verdict) + "</b>." : ""}</div>
   <div class="tablewrap">${chart(f)}</div>
   <div class="two"><div><b>BELOW</b> · a failure falls to ${esc(feat(f.read.below ? { ...f.read.below, dist: f.read.belowDist } : null))} · put wall ${n2(f.read.putWall)}</div><div><b>ABOVE</b> · a push meets ${esc(feat(f.read.above ? { ...f.read.above, dist: f.read.aboveDist } : null))} · call wall ${n2(f.read.callWall)}</div></div>
@@ -122,7 +125,7 @@ function render(d) {
   ${f.iv && f.iv.length ? `<div class="tablewrap"><table class="score"><thead><tr><th>Session</th><th>≤7 d</th><th>8–30 d</th><th>&gt;30 d</th><th>Term (front/back)</th></tr></thead><tbody>
     ${f.iv.slice().reverse().map(r => `<tr><td>${esc(r.day)}</td><td>${n2(r.front)}</td><td>${n2(r.mid)}</td><td>${n2(r.back)}</td><td class="${r.term > 1.1 ? "neg" : ""}">${n2(r.term)}</td></tr>`).join("")}</tbody></table></div><p class="dim">Term &gt; 1 = front priced above back (inverted, fear in the front).</p>` : '<p class="dim">IV history starts with this page; one row per session.</p>'}` : ""}
 
-  <h2 class="sec">6 · Ignitions today — every +1.5% push from the open by 10:30 ET · ${ign.length} so far</h2>
+  ${VIEW !== "map" ? `<h2 class="sec">6 · Ignitions today — every +1.5% push from the open by 10:30 ET · ${ign.length} so far</h2>
   <div class="tablewrap"><table class="score"><thead><tr><th>Sym</th><th>Gap</th><th>Push</th><th>Size</th><th>VWAP</th><th>Vol pace</th><th>vs SPY</th><th>Terrain at push</th><th>Above</th><th>Cust Δ</th><th>Cust Γ ↑</th><th>State</th><th>Verdict</th><th>Since</th><th>MAE</th><th>Ext</th></tr></thead><tbody>
     ${ign.length ? ign.map(r => `<tr><td><button class="go" data-s="${esc(r.symbol)}">${esc(r.symbol)}</button></td><td class="${cls(r.gap)}">${pct(r.gap)}</td><td>${hm(r.push.mins)}</td><td class="pos">${pct(r.push.pct)}</td><td>${r.push.aboveVwap == null ? "—" : r.push.aboveVwap ? "above" : '<span class="neg">below</span>'}</td><td>${r.push.pace == null ? "—" : n2(r.push.pace) + "×"}</td><td class="${cls(r.push.rel)}">${r.push.rel == null ? "—" : (r.push.rel > 0 ? "+" : "") + n2(r.push.rel) + " pp"}</td><td>${r.terrainAtPush ? `<span class="tag t-${r.terrainAtPush.terrain}">${r.terrainAtPush.terrain}</span> ${esc((r.terrainAtPush.loc || "").toLowerCase())}` : "—"}</td><td>${r.above ? esc(feat(r.above)) : "—"}</td><td class="${cls(r.flow && r.flow.custDelta)}">${r.flow ? "$" + big(r.flow.custDelta) : "—"}</td><td class="${cls(r.flow && r.flow.custGammaAbove)}">${r.flow ? big(r.flow.custGammaAbove) : "—"}</td><td>${esc(r.state || "PENDING")}${r.decision ? " " + hm(r.decision.mins) : ""}</td><td><span class="tag v-${r.verdict}">${esc(r.verdict)}</span></td><td class="${cls(r.forward && r.forward.since)}">${r.forward ? pct(r.forward.since) : "—"}</td><td class="neg">${r.forward ? pct(r.forward.mae) : "—"}</td><td class="pos">${r.forward ? pct(r.forward.ext) : "—"}</td></tr>`).join("") : `<tr><td colspan="16">${d.clock && d.clock.trading && d.clock.mins < 570 ? "Session not open yet. Pushes are scanned 09:31–10:30 ET." : "No +1.5% push from the open by 10:30 ET logged this session."}</td></tr>`}
   </tbody></table></div>
@@ -131,7 +134,7 @@ function render(d) {
   <h2 class="sec">7 · Forward count — every resolved ignition, all sessions${d.logSpan ? " · " + esc(d.logSpan[0]) + " → " + esc(d.logSpan[1]) : ""} · ${d.logged} rows</h2>
   <div class="tablewrap"><table class="score"><thead><tr><th>Verdict</th><th>n</th><th>Dates</th><th>Close med</th><th>Up</th><th>MAE med</th><th>Ext med</th><th>Bar (n ≥ 25, close &gt; +0.75%, up ≥ 60%)</th></tr></thead><tbody>
     ${(d.forward || []).length ? d.forward.map(r => `<tr><td><span class="tag v-${r.verdict}">${esc(r.verdict)}</span></td><td>${r.n}</td><td>${r.dates}</td><td class="${cls(r.closeMed)}">${pct(r.closeMed)}</td><td>${n2(r.up)}%</td><td class="neg">${pct(r.maeMed)}</td><td class="pos">${pct(r.extMed)}</td><td>${r.rule ? '<b class="pos">MET</b>' : `not yet (${r.n}/25)`}</td></tr>`).join("") : '<tr><td colspan="8">Nothing resolved yet. The first rows land at 15:55 ET on the first session with an ignition. No backtest figures are copied in.</td></tr>'}
-  </tbody></table></div>
+  </tbody></table></div>` : ""}
   ${(d.errors || []).length ? `<details><summary class="dim">feed notes (${d.errors.length})</summary><p class="dim">${d.errors.map(esc).join("<br>")}</p></details>` : ""}`;
   document.querySelectorAll("[data-s]").forEach(el => el.onclick = () => { focus = el.dataset.s; load(); window.scrollTo({ top: 0, behavior: "smooth" }); });
   $("#go").onclick = () => { focus = $("#sym").value.trim().toUpperCase(); load(); };
@@ -143,7 +146,7 @@ async function load() {
     const r = await fetch("/api/terrain" + (focus ? "?symbol=" + encodeURIComponent(focus) : ""), { headers: { accept: "application/json" } });
     if (r.status === 401) return location.assign("/");
     const d = await r.json(); lastOk = Date.now();
-    if (focus) history.replaceState(null, "", "/terrain?symbol=" + encodeURIComponent(focus));
+    if (focus) { QS.set("symbol", focus); history.replaceState(null, "", location.pathname + "?" + QS.toString()); }
     render(d);
   } catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)} — showing the last good read.</div>`); }
 }

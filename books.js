@@ -429,4 +429,4 @@ async function start(log) {
 }
 function kick() { refresh(m => console.log(new Date().toISOString(), m)); }
 
-module.exports = { start, kick, snapshot, refresh };
+module.exports = { start, kick, snapshot, refresh, _sessions: () => state.memory.sessions };

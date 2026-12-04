@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wall &amp; Floor</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/zone-book.css">
+<style>
+body{background:#0c1016}
+.engine{font:13px/1.45 "IBM Plex Mono",ui-monospace,Menlo,monospace}
+html.embed header.top{display:none}
+.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;color:#9aa6b5;font-size:12px;margin:8px 0}
+.tools input,.tools select{background:#10161e;border:1px solid #314056;border-radius:8px;padding:6px 8px;color:#e7edf5;font:inherit}
+.tools input{width:90px;text-transform:uppercase}
+button.go{background:#18324f;border:1px solid #2f5a86;color:#cfe3ff;border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
+.score{width:100%;border-collapse:collapse;font-size:12px;min-width:900px}
+.score th,.score td{padding:5px 8px;border-bottom:1px solid #243041;text-align:right;white-space:nowrap}
+.score th:first-child,.score td:first-child,.score td.l,.score th.l{text-align:left}
+.score th{color:#8b97a8;font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.spot td{background:#122033;color:#e6a23c}
+.pos{color:#3dce86}.neg{color:#ff8d96}.dim{color:#7d8a9b}.warn{color:#e6b15c}
+h2.sec{margin:18px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:#9aa6b5}
+.tablewrap{overflow-x:auto}
+.box{border:1px solid #2a3a50;background:#101924;border-radius:8px;padding:10px 12px;font:12.5px/1.6 "IBM Plex Sans",sans-serif;color:#dbe4ee}
+.box b{font:600 12.5px "IBM Plex Mono",monospace;letter-spacing:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px}
+.lv{border:1px solid #263345;border-left:3px solid #4a7fe0;border-radius:8px;padding:8px 10px;font-size:11.5px;line-height:1.6}
+.tag{display:inline-block;border:1px solid #3a4a60;border-radius:10px;padding:0 7px;font-size:10px;margin-left:4px}
+.s-REJECTED{color:#3dce86;border-color:#2f7f6b}.s-BROKE{color:#ff8d96;border-color:#b8434b}.s-WAITING{color:#e6b15c}.s-UNTOUCHED,.s-CONTESTED{color:#9aa6b5}
+.note{color:#8b97a8;font:11.5px/1.5 "IBM Plex Sans",sans-serif;max-width:1150px}
+</style>
+</head>
+<body class="engine">
+<header class="top">
+  <div class="brand"><h1>Wall &amp; Floor — dealer shares per strike, levels and flow</h1><small>Live · read only · paper</small></div>
+  <div class="meta"><a class="back" href="/orderflow">Order Flow</a><a class="back" href="/">Portal</a><a class="back" href="/logout">Sign out</a></div>
+</header>
+<main id="app"><p class="skeleton">Loading the walls…</p></main>
+<script>
+"use strict";
+const QS = new URLSearchParams(location.search);
+if (QS.get("embed") === "1") document.documentElement.classList.add("embed");
+let sym = QS.get("symbol") || "";
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n2 = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(2);
+const pct = v => v == null || !Number.isFinite(+v) ? "—" : (v > 0 ? "+" : "") + (+v).toFixed(1) + "%";
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const big = v => { if (v == null || !Number.isFinite(+v)) return "—"; const a = Math.abs(v), s = v < 0 ? "−" : v > 0 ? "+" : ""; return s + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(0) + "k" : a.toFixed(0)); };
+const hm = m => m == null ? "—" : String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+
+function render(d) {
+  const w = d.walls;
+  const pick = `<div class="tools"><label>ticker <input id="sym" value="${esc(d.symbol)}" list="names"></label><datalist id="names">${(d.names || []).map(n => `<option value="${esc(n)}">`).join("")}</datalist><button class="go" id="go">load</button>
+    <span>${w ? "book " + esc(new Date(w.at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false })) + " ET" : ""}</span><span class="dim">re-reads every 60 s</span></div>`;
+  if (!w) { $("#app").innerHTML = pick + `<div class="banner">No option book for ${esc(d.symbol)} yet. Books cover the chain-monitor list (${(d.names || []).length} names) and fill as it polls.</div>`; return bind(); }
+  const s = w.summary;
+  const rows = w.strikes;
+  let spotDone = false;
+  const tr = rows.map(r => {
+    let pre = "";
+    if (!spotDone && r.K <= w.spot) { spotDone = true; pre = `<tr class="spot"><td>${n2(w.spot)}</td><td class="l" colspan="12">spot · rows above read calls, rows below read puts; AHEAD = at or beyond the strike, away from spot</td></tr>`; }
+    const lv = w.levels.find(l => l.K === r.K);
+    return pre + `<tr><td>${r.K}${lv ? ` <span class="tag">${esc(lv.name.toLowerCase())}</span>` : ""}</td><td>${pct(r.dist)}</td><td class="${cls(r.callSh)}">${big(r.callSh)}</td><td class="${cls(r.putSh)}">${big(r.putSh)}</td><td class="${cls(r.resist)}"><b>${big(r.resist)}</b></td><td class="${cls(r.path)}">${big(r.path)}</td><td>${big(r.toReach)}</td><td class="${cls(r.nc)}">${big(r.nc)}</td><td class="${cls(r.np)}">${big(r.np)}</td><td class="${cls(r.dSupply)}">${big(r.dSupply)}</td><td class="${cls(r.aheadCtr)}">${big(r.aheadCtr)}</td><td class="${cls(r.aheadSh)}">${big(r.aheadSh)}</td><td class="l warn">${esc(r.read)}</td></tr>`;
+  }).join("");
+  $("#app").innerHTML = pick + `
+  <div class="box"><b>SUMMARY ${esc(s.agree)}</b> · price ${n2(s.px)} (${pct(s.open ? (s.px / s.open - 1) * 100 : null)} vs the open ${n2(s.open)})<br>
+   <b>OPTIONS</b> ${esc(s.options)} · net calls above ${big(s.lidNet)} · net puts below ${big(s.floorNet)}<br>
+   <b>TAPE</b> ${esc(s.tape)} · signed vol <span class="${cls(s.cumSig)}">${big(s.cumSig)}</span> of ${big(s.traded).replace("+", "")} traded · trailing 30 min <span class="${cls(s.trail)}">${big(s.trail)}</span><br>
+   <b>AGREE?</b> ${s.agree === "AGREE" ? "option flow and tape point the same way" : s.agree === "DISAGREE" ? "option flow and tape point opposite ways — treat moves with suspicion" : "one side has no clear lean"}</div>
+
+  <h2 class="sec">Levels — walls and shelves, touches today, 15 min after the last touch</h2>
+  <div class="cards">${w.levels.map(l => `<div class="lv"><b>${esc(l.name)} ${l.K}</b> ${pct(l.dist)} <span class="tag">${esc(l.read)}</span><br>
+    RESIST at ${l.K} <b class="${cls(l.resist)}">${big(l.resist)} sh/1%</b> · PATH ${big(l.path)} · TO REACH ${big(l.toReach)} sh<br>
+    today AT ${l.K}: net calls ${big(l.nc)} / net puts ${big(l.np)} · ΔSUPPLY <span class="${cls(l.dSupply)}">${big(l.dSupply)}</span> sh/1%<br>
+    AHEAD: net ${big(l.aheadCtr)} ctr · customers' delta ${big(l.aheadSh)} sh<br>
+    <span class="tag s-${l.touch.state}">${esc(l.touch.state)}</span> ${l.touch.n ? `${l.touch.n} touches, first ${hm(l.touch.first)}, last ${hm(l.touch.last)}${l.touch.close15 != null ? " · +15m close " + n2(l.touch.close15) + " (" + pct(l.touch.vsLevel) + " vs level)" : ""}` : "not touched today"}</div>`).join("")}</div>
+
+  <h2 class="sec">Tilt — calls traded above spot (LID) and puts traded below (FLOOR), per 15-minute slot</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Slot</th><th>LID net calls</th><th>LID running</th><th>FLOOR net puts</th><th>FLOOR running</th><th class="l">Read</th></tr></thead><tbody>
+   ${(w.slots || []).length ? w.slots.slice().reverse().map(x => `<tr><td>${hm(x.mins)}</td><td class="${cls(x.lid)}">${big(x.lid)}</td><td class="${cls(x.lidCum)}">${big(x.lidCum)}</td><td class="${cls(x.floor)}">${big(x.floor)}</td><td class="${cls(x.floorCum)}">${big(x.floorCum)}</td><td class="l">${x.lid > 0 ? "calls bought into the lid" : x.lid < 0 ? "calls written above" : ""}${x.floor ? " · " + (x.floor > 0 ? "puts bought below" : "puts written below (floor forming)") : ""}</td></tr>`).join("") : '<tr><td colspan="6">Slots fill from 09:30 as the chain monitor polls.</td></tr>'}
+  </tbody></table></div>
+
+  <h2 class="sec">ΔOI — overnight open-interest change per contract (prior close file → this morning)${w.doi ? " · close " + esc(w.doi.closeDay) : ""}</h2>
+  ${w.doi ? `<div class="tablewrap"><table class="score"><thead><tr><th>Expiry</th><th>Strike</th><th>C/P</th><th>Dist</th><th>OI</th><th>ΔOI</th><th>Net flow prior session</th><th class="l">Sign</th><th class="l">Dealer</th></tr></thead><tbody>
+   ${(w.doi.rows.length ? w.doi.rows : w.doi.top).map(r => `<tr><td>${esc(r.exp)}</td><td>${r.K}</td><td>${r.cp}</td><td>${pct(r.dist)}</td><td>${big(r.oi).replace("+", "")}</td><td class="${cls(r.dOI)}">${big(r.dOI)}</td><td class="${cls(r.net)}">${big(r.net)}</td><td class="l">${esc(r.sign)}</td><td class="l">${esc(r.dealer)}</td></tr>`).join("") || '<tr><td colspan="9">No open-interest change at the strikes near spot.</td></tr>'}
+  </tbody></table></div>${w.doi.rows.length ? "" : '<p class="note">No contract changed by 300 or more; the largest changes are shown.</p>'}` : '<p class="dim">Needs the prior session\'s close file (polled 15:30–16:15 ET) and this morning\'s first poll.</p>'}
+
+  <h2 class="sec">Strikes ±8% — dealer shares per 1% move and today's flow</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Strike</th><th>Dist</th><th>Call Γ sh/1%</th><th>Put Γ sh/1%</th><th>RESIST sh/1%</th><th>PATH sh/1%</th><th>To reach sh</th><th>Net C</th><th>Net P</th><th>ΔSupply sh/1%</th><th>Ahead ctr</th><th>Ahead sh</th><th class="l">Read</th></tr></thead><tbody>${tr}</tbody></table></div>
+  <p class="note">RESIST = dealer gamma on open interest at the strike in shares per 1% move (+ = dealers sell into a rise and buy into a fall; − = they go with the move). PATH = RESIST summed from spot to the strike; TO REACH = PATH × distance. Net C / Net P = contracts traded today since 09:30, signed by the strike's mid change between polls (+ bought, − sold). ΔSUPPLY = gamma customers sold at the strike in shares per 1% (+ = the wall thickened). AHEAD = net contracts and customer delta at or beyond the strike. Tape side = tick rule on 1-minute closes. ${esc(d.notAvailable || "")} Descriptive only.</p>`;
+  bind();
+}
+function bind() { $("#go").onclick = () => { sym = $("#sym").value.trim().toUpperCase(); load(); }; $("#sym").onkeydown = e => { if (e.key === "Enter") $("#go").click(); }; }
+async function load() {
+  try {
+    const r = await fetch("/api/flow?view=walls" + (sym ? "&symbol=" + encodeURIComponent(sym) : ""));
+    if (r.status === 401) return (top || window).location.assign("/");
+    render(await r.json());
+  } catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)}</div>`); }
+}
+load(); setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

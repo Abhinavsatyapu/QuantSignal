@@ -88,9 +88,8 @@ const S = [
     ['Gex (Source Corrected)', 'Zone Monitor. Yahoo options when Alpaca keys are unset, Cboe only if Yahoo fails. Read only.', '/zone', 'zone', 'live'],
   ]],
   ['Engines (SIMPLIFIED_US_TS)', [
-    ['RVOL & Order Flow — read only', 'Stock RVOL versus the prior 20 sessions, volume velocity, and call-minus-put contract volume on the nearest expiry. No signed flow feed.', '/rvol', 'flow', 'live'],
+    ['RVOL & Order Flow', 'One board, five tabs: Order Flow (signed tape per 5 min, same-slot RVOL candidates, PDH/PDL, side, adverse wave), Wall & Floor (dealer shares per strike, levels and touches, tilt, overnight ΔOI), Map (dealer gamma terrain), GAI (first-hour ignitions, verdicts, forward count) and Tree (paper recursive adds). Live, paper, no orders.', '/orderflow', 'pulse', 'live'],
     ['OMS', 'Order entry stays on the paper host. Live Alpaca orders are refused even if the live switches are set.', '/oms', 'order', 'live'],
-    ['Terrain + Ignition', 'Dealer gamma map per strike (valleys, crests, flip) plus every +1.5% first-hour push, checked for a real build behind it. Verdicts and a forward count. Live, paper, no orders.', '/terrain', 'gamma', 'live'],
     ['0DTE-Caps', '0DTE CAPPED → rest-of-day short, PAPER. The 10:30 read, lid stop, 15:50 cover, same-day control, and the 100-trade scorecard. View only, no orders.', '/0dte', 'clock', 'live'],
   ]],
   ['Cohort Navigation Strategy', [

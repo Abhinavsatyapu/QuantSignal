@@ -50,3 +50,13 @@ test("verdicts and rewrite", () => {
   const fc = M.forwardCount([{ day: "a", verdict: "SETUP", close: 1, mae: -1, ext: 2 }, { day: "b", verdict: "SETUP", close: -1, mae: -2, ext: 1 }]);
   assert.equal(fc[0].n, 2); assert.equal(fc[0].up, 50); assert.equal(fc[0].rule, false);
 });
+test("tree: gate, entry on range break, adds, stop", () => {
+  const T = require("../tree")._test;
+  assert.equal(T.gateOf({ state: "MIXED" }, 105, 100).side, "LONG");
+  assert.equal(T.gateOf({ state: "MIXED" }, 99, 100).side, null);
+  assert.equal(T.gateOf({ state: "DOWN" }, 99, 100).side, "SHORT");
+  const bars = []; let px = 100;
+  for (let m = 570; m < 960; m++) { px = m < 580 ? 100 + (m % 2) * 0.1 : m < 700 ? px * 1.0008 : px * 0.9985; bars.push({ mins: m, open: px, high: px * 1.0005, low: px * 0.9995, close: px, volume: 1000 }); }
+  const t = T.simulate(bars, "LONG", 150, 1);
+  assert.ok(t && t.units >= 2, "adds happened"); assert.equal(t.why === "stop" || t.why === "tape against", true); assert.ok(t.bp > 0);
+});
