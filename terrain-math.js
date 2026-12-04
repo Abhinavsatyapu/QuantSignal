@@ -79,8 +79,10 @@ function flipOf(chain, nowMs) {
 // Group adjacent same-sign strikes into bands; keep bands ≥ FEATURE_MIN of the largest.
 function featuresOf(rows) {
   const bands = [];
+  const peak = Math.max(0, ...rows.map(r => Math.abs(r.net)));
   for (const r of rows) {
-    const sign = r.net > 0 ? 1 : r.net < 0 ? -1 : 0;
+    // Strikes under 5 % of the biggest strike are "plain": they split bands instead of joining them.
+    const sign = Math.abs(r.net) < 0.05 * peak ? 0 : r.net > 0 ? 1 : -1;
     const last = bands.at(-1);
     if (last && last.sign === sign) { last.hi = r.K; last.sum += r.net; if (Math.abs(r.net) > Math.abs(last.peakNet)) { last.peak = r.K; last.peakNet = r.net; } }
     else bands.push({ sign, lo: r.K, hi: r.K, sum: r.net, peak: r.K, peakNet: r.net });

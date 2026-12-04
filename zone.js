@@ -140,12 +140,18 @@ async function chainAlpaca(t, spot) {
 }
 // net dealer gamma ($ per 1% move), common convention: dealers long calls / short puts. Walls = strikes with the most call / put gamma.
 async function chainYahoo(t) {
+  // Prefer the full book (all strikes, every expiry ≤ 45 d); fall back to the nearest expiry only.
+  try {
+    const b = await keyless.optionsBook(t);
+    const legs = b.legs.map(l => ({ cp: l.cp, K: l.strike, exp: l.exp, oi: l.oi, vol: l.vol, mid: l.bid > 0 && l.ask >= l.bid ? (l.bid + l.ask) / 2 : l.last, g: null, iv: l.iv }));
+    return { S: b.spot, legs, quoteTime: new Date().toISOString(), source: b.source };
+  } catch (e) { /* fall through */ }
   const o = await keyless.options(t);
   const legs = [];
   for (const row of o.calls || []) legs.push({ cp: "C", K: row.strike, exp: o.expiry, oi: row.oi, vol: row.vol, mid: row.bid > 0 && row.ask >= row.bid ? (row.bid + row.ask) / 2 : row.last, g: null, iv: row.iv });
   for (const row of o.puts || []) legs.push({ cp: "P", K: row.strike, exp: o.expiry, oi: row.oi, vol: row.vol, mid: row.bid > 0 && row.ask >= row.bid ? (row.bid + row.ask) / 2 : row.last, g: null, iv: row.iv });
   if (legs.filter(l => l.oi > 0).length < 4) throw new Error("Yahoo chain too thin");
-  return { S: o.spot, legs, quoteTime: new Date().toISOString(), source: "yahoo" };
+  return { S: o.spot, legs, quoteTime: new Date().toISOString(), source: (o.source || "yahoo") + " · nearest expiry only" };
 }
 async function gexFor(t, withFlip = true, spot) {
   let ch;

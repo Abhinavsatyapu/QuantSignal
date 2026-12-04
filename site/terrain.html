@@ -65,7 +65,7 @@ const feat = f => f ? `${f.kind === "VALLEY" ? "valley" : "crest"} ${f.lo === f.
 
 function chart(f) {
   const rows = f.rows || []; if (rows.length < 3) return '<p class="dim">Not enough strikes.</p>';
-  const W = 900, H = 300, L = 40, R = 10, top = 30, mid = 190, fh = 60;
+  const W = 900, H = 330, L = 40, R = 10, top = 30, mid = 215, fh = 60;
   const xs = rows.map(r => r.K), x0 = Math.min(...xs), x1 = Math.max(...xs);
   const X = k => L + (k - x0) / (x1 - x0 || 1) * (W - L - R);
   const max = Math.max(...rows.map(r => Math.abs(r.net)), 1);
@@ -79,9 +79,14 @@ function chart(f) {
   let bars = ""; for (const r of fl) { if (!(r.K >= x0 && r.K <= x1)) continue; const h = r.g / fmax * (fh / 2); bars += `<rect x="${X(r.K) - 2.5}" y="${h > 0 ? mid + 40 - h : mid + 40}" width="5" height="${Math.abs(h)}" fill="${h > 0 ? "#4a7fe0" : "#2f7f6b"}"/>`; }
   const sx = X(f.spot), flip = f.read.flip;
   const ticks = rows.filter((r, i) => i % Math.ceil(rows.length / 12) === 0).map(r => `<text x="${X(r.K)}" y="${mid + 85}" fill="#8b97a8" font-size="10" text-anchor="middle">${r.K}</text><text x="${X(r.K)}" y="${mid + 97}" fill="#5f6b7b" font-size="9" text-anchor="middle">${pct((r.K / f.spot - 1) * 100)}</text>`).join("");
-  const labels = (f.read.features || []).map(ft => `<text x="${X(ft.peak)}" y="${ft.kind === "VALLEY" ? axis + 80 : top}" fill="${ft.kind === "VALLEY" ? "#7fd9c0" : "#ff9aa2"}" font-size="10" text-anchor="middle">${ft.kind === "VALLEY" ? "V" : "C"} ${ft.lo === ft.hi ? ft.lo : ft.lo + "–" + ft.hi} · ${big(ft.size)}</text>`).join("");
+  // Label only the 3 largest valleys and 3 largest crests, staggered so labels do not collide; shade every feature band.
+  const fts = f.read.features || [];
+  const biggest = k => fts.filter(ft => ft.kind === k).sort((a, b) => Math.abs(b.size) - Math.abs(a.size)).slice(0, 3).sort((a, b) => a.peak - b.peak);
+  const bands = fts.map(ft => `<rect x="${X(ft.lo) - 3}" y="${top - 6}" width="${Math.max(6, X(ft.hi) - X(ft.lo) + 6)}" height="${mid + 20 - top}" fill="${ft.kind === "VALLEY" ? "#2f7f6b" : "#b8434b"}" opacity=".10"/>`).join("");
+  const labels = [...biggest("CREST").map((ft, i) => `<text x="${X(ft.peak)}" y="${top + 6 + i * 13}" fill="#ff9aa2" font-size="10" text-anchor="middle">CREST ${ft.peak} · ${big(Math.abs(ft.size))}</text>`),
+    ...biggest("VALLEY").map((ft, i) => `<text x="${X(ft.peak)}" y="${top + 6 + (3 + i) * 13}" fill="#7fd9c0" font-size="10" text-anchor="middle">VALLEY ${ft.lo === ft.hi ? ft.lo : ft.lo + "–" + ft.hi} · ${big(ft.size)}</text>`)].join("");
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Dealer gamma by strike for ${esc(f.symbol)}">
-    <line x1="${L}" x2="${W - R}" y1="${axis}" y2="${axis}" stroke="#3a4a60"/>${shapes}
+    ${bands}<line x1="${L}" x2="${W - R}" y1="${axis}" y2="${axis}" stroke="#3a4a60"/>${shapes}
     <polyline points="${pts}" fill="none" stroke="#d6dde6" stroke-width="1.5"/>
     ${flip ? `<line x1="${X(flip)}" x2="${X(flip)}" y1="${top}" y2="${mid + 20}" stroke="#9aa6b5" stroke-dasharray="4 4"/><text x="${X(flip) + 4}" y="${mid + 16}" fill="#9aa6b5" font-size="10">flip ${n2(flip)}</text>` : ""}
     <line x1="${sx}" x2="${sx}" y1="${top - 10}" y2="${mid + 20}" stroke="#e6a23c" stroke-width="2"/><text x="${sx}" y="${top - 14}" fill="#e6a23c" font-size="11" text-anchor="middle">${n2(f.spot)} · ${esc(f.read.loc)} · score ${n2(f.read.score)}</text>

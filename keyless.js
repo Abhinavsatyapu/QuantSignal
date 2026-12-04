@@ -358,6 +358,42 @@ async function nasdaqOptions(symbol) {
   }
   throw last || new Error("Nasdaq options empty");
 }
+// Full book: every strike and every expiry for the next 45 days (Nasdaq, one request per asset class).
+// Used for dealer-gamma maps, walls and the flip, which need the whole book, not one expiry.
+async function optionsBook(symbol, days = 45) {
+  return cached("book:" + symbol, 3 * 60e3, async () => {
+    const t0 = Date.now(), from = new Date(Date.now() - 864e5).toISOString().slice(0, 10), to = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
+    let last;
+    for (const asset of assetClasses(symbol)) {
+      try {
+        const j = await fetchJson(`https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/option-chain?assetclass=${asset}&limit=3000&offset=0&fromdate=${from}&todate=${to}&excode=oprac&callput=callput&money=all&type=all`, 30000, { Accept: "application/json" });
+        const data = j.data;
+        const spotMatch = /\$([0-9][0-9,.]*)/.exec(String(data && data.lastTrade || ""));
+        const spot = spotMatch ? num(spotMatch[1]) : null;
+        const raw = ((data && data.table && data.table.rows) || []);
+        if (!(spot > 0)) { last = new Error(asset + " no spot"); continue; }
+        let group = null; const legs = [];
+        for (const r of raw) {
+          if (r.expirygroup) group = r.expirygroup;            // header rows carry the full date with the year
+          const K = num(r.strike); if (!(K > 0)) continue;
+          if (Math.abs(K / spot - 1) > 0.25) continue;
+          const exp = parseExpiryLabel(group || r.expiryDate) || parseExpiryLabel(r.expiryDate);
+          if (!exp || exp < Date.now() - 36 * 3600e3) continue;
+          const c = withIv({ strike: K, oi: num(r.c_Openinterest) || 0, vol: num(r.c_Volume) || 0, bid: num(r.c_Bid), ask: num(r.c_Ask), last: num(r.c_Last) }, spot, exp, "C");
+          const p = withIv({ strike: K, oi: num(r.p_Openinterest) || 0, vol: num(r.p_Volume) || 0, bid: num(r.p_Bid), ask: num(r.p_Ask), last: num(r.p_Last) }, spot, exp, "P");
+          if (c.oi || c.vol) legs.push({ cp: "C", exp, ...c });
+          if (p.oi || p.vol) legs.push({ cp: "P", exp, ...p });
+        }
+        const exps = new Set(legs.map(l => l.exp));
+        if (legs.filter(l => l.oi > 0).length < 8) { last = new Error(asset + " book thin"); continue; }
+        note("nasdaq-book", true, symbol + " " + legs.length + " contracts, " + exps.size + " expiries", Date.now() - t0);
+        return { symbol, spot, legs, expiries: exps.size, source: "Nasdaq full book (" + exps.size + " expiries ≤ " + days + " d)" };
+      } catch (e) { last = e; }
+    }
+    note("nasdaq-book", false, symbol, Date.now() - t0, last);
+    throw last || new Error("Nasdaq book empty");
+  });
+}
 async function yahooOptions(symbol) {
   const c = await yahooCrumb();
   const j = await fetchJson("https://query1.finance.yahoo.com/v7/finance/options/" + encodeURIComponent(symbol) + "?crumb=" + encodeURIComponent(c.crumb), 25000, { Cookie: c.cookie });
@@ -510,4 +546,4 @@ async function probe() {
 }
 function sources() { return { at: new Date().toISOString(), feeds: Object.values(feeds) }; }
 
-module.exports = { _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _parseCboe: parseCboeCsv, _cache: cache, CBOE_INDEX };
+module.exports = { optionsBook, _parseExpiryLabel: parseExpiryLabel, _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _parseCboe: parseCboeCsv, _cache: cache, CBOE_INDEX };
