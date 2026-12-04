@@ -94,6 +94,9 @@ test('snapshot uses completed sessions and quote parsers', () => {
   assert.equal(stooq.bars[0].close, 3);
   const cboe = market.parseCboeHistory('DATE,OPEN,HIGH,LOW,CLOSE\n01/02/2004,10,11,9,10.5\n');
   assert.deepEqual(cboe.bars[0], { date: '2004-01-02', close: 10.5 });
+  const fridaySec = Date.parse('2026-12-11T21:00:00Z') / 1000;
+  assert.equal(market.selectYahooExpiry([fridaySec], '2026-12-11'), fridaySec);
+  assert.equal(market.selectYahooExpiry([Date.parse('2026-12-04T21:00:00Z') / 1000], '2026-12-11'), null);
   const y = market.parseYahooOptions({ optionChain: { result: [{ options: [{ puts: [{ strike: 489, bid: 2, ask: 2.2, contractSymbol: 'A' }, { strike: 477, bid: 0.4, ask: 0.55, contractSymbol: 'B' }] }] }] } }, 489, 477);
   assert.equal(y.short.bid, 2);
   assert.equal(y.long.ask, 0.55);
@@ -228,6 +231,52 @@ test('paper decisions are idempotent, settle once, and the heartbeat restarts on
   assert.equal(stats.closed, 1);
   assert.equal(stats.cumulativePnl, pnl.pnl);
 
+  const stuck = memoryStore();
+  await stuck.insertWeek({
+    week: '2026-12-04', status: 'open', reason: null,
+    payload: { action: 'open', shortK: 489, longK: 477, width: 12, credit: 1.2, lots: 1, expiry: '2026-12-11' },
+  });
+  box.setDepsForTest({
+    store: stuck,
+    now: () => new Date('2026-12-18T20:30:00Z'),
+    market: { ...marketFor(null), closeOn: async () => null },
+  });
+  await assert.rejects(() => box.catchUp({ reason: 'test' }), /unavailable/);
+  const stuckWeeks = await stuck.listWeeks();
+  assert.equal(stuckWeeks.find((w) => w.week === '2026-12-04').status, 'open');
+  assert.equal(stuckWeeks.find((w) => w.week === '2026-12-18').status, 'open');
+
+  const marked = memoryStore();
+  await marked.insertWeek({
+    week: '2026-12-04', status: 'open', reason: null,
+    payload: { action: 'open', shortK: 489, longK: 477, width: 12, credit: 1.2, lots: 1, expiry: '2026-12-11' },
+  });
+  box.setDepsForTest({
+    store: marked,
+    now: () => new Date('2026-12-05T16:00:00Z'),
+    market: {
+      snapshot: async () => ({
+        asOf: '2026-12-05T16:00:00.000Z', asOfDate: '2026-12-05', spy: 520, sma200: 450, spyDate: '2026-12-04',
+        vix: 16, vixDate: '2026-12-05', vix3m: 18, vix3mDate: '2026-12-05', sources: {}, warnings: [], complete: true,
+      }),
+      credit: async ({ shortK }) => (shortK === 489
+        ? { value: 0.5, source: 'test', short: { bid: 1, ask: 1.1, mid: 1.05 }, long: { bid: 0.5, ask: 0.6, mid: 0.55 } }
+        : { value: 2, source: 'test', short: { bid: 5, ask: 5.2, mid: 5.1 }, long: { bid: 1, ask: 1.2, mid: 1.1 } }),
+      closeOn: async () => null,
+    },
+  });
+  const dash = await box.dashboard({ fresh: true });
+  assert.equal(dash.mtm.source, 'chain-mid');
+  assert.equal(dash.mtm.debit, 0.5);
+
+  box.setDepsForTest(null);
+  process.env.DATABASE_URL = 'postgres://127.0.0.1:1/none';
+  const firstStore = box.getStore();
+  await assert.rejects(firstStore);
+  const secondStore = box.getStore();
+  assert.notStrictEqual(secondStore, firstStore);
+  await assert.rejects(secondStore);
+  delete process.env.DATABASE_URL;
   box.setDepsForTest(null);
 });
 

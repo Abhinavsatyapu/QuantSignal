@@ -35,7 +35,8 @@ function setDepsForTest(next) {
 function getStore() {
   if (deps.store) return Promise.resolve(deps.store);
   if (!storePromise) {
-    storePromise = process.env.DATABASE_URL ? openPostgresStore() : Promise.resolve(openSqliteStore());
+    const opening = process.env.DATABASE_URL ? openPostgresStore() : Promise.resolve(openSqliteStore());
+    storePromise = opening.catch((e) => { storePromise = null; throw e; });
   }
   return storePromise;
 }
@@ -67,7 +68,8 @@ async function settleSpot(expiry, snap) {
   const fromBars = math.closeOn(snap && snap.bars, expiry);
   if (fromBars != null) return fromBars;
   const fresh = await market.loadSnapshot(nowDate());
-  return math.closeOn(fresh.bars, expiry) || (fresh.asOfDate === expiry ? fresh.spy : null);
+  // Only a completed daily bar for that Friday. A live last price is not the expiry close.
+  return math.closeOn(fresh.bars, expiry);
 }
 
 function buildProposal(snap, settings, week) {
@@ -199,15 +201,23 @@ async function settleDue() {
   const weeks = await store.listWeeks();
   const open = weeks.filter((w) => w.status === 'open');
   const settled = [];
+  const errors = [];
   for (const row of open) {
     const expiry = row.payload && row.payload.expiry;
     if (!expiry) continue;
     const due = et.ymd > expiry || (et.ymd === expiry && et.minutes >= math.EVAL_END_MIN);
     if (!due) continue;
-    const spot = await settleSpot(expiry, null);
+    let spot;
+    try { spot = await settleSpot(expiry, null); }
+    catch (e) {
+      log.error('box.settle_no_close', { week: row.week, expiry, error: e.message });
+      errors.push(row.week + ': ' + e.message);
+      continue;
+    }
     if (!Number.isFinite(spot)) {
       log.error('box.settle_no_close', { week: row.week, expiry });
-      throw new Error('SPY close for ' + expiry + ' is unavailable; settlement will retry');
+      errors.push('SPY close for ' + expiry + ' is unavailable; settlement will retry');
+      continue;
     }
     const pnl = math.settlementPnl({
       shortK: row.payload.shortK, width: row.payload.width, credit: row.payload.credit, spot, n: row.payload.lots,
@@ -219,7 +229,7 @@ async function settleDue() {
       settled.push(updated.row);
     }
   }
-  return settled;
+  return { settled, errors };
 }
 
 async function markMissed() {
@@ -240,7 +250,8 @@ async function markMissed() {
 }
 
 async function catchUp({ reason = 'catchup' } = {}) {
-  const settled = await settleDue();
+  const settlement = await settleDue();
+  const settled = settlement.settled;
   let evaluation = null;
   let evalError = null;
   if (math.inEvalWindow(nowDate())) {
@@ -248,8 +259,9 @@ async function catchUp({ reason = 'catchup' } = {}) {
     catch (e) { evalError = e.message; log.error('box.catchup_eval_failed', { reason, error: e.message }); }
   }
   const missed = evalError ? null : await markMissed();
-  if (evalError) {
-    const err = new Error(evalError);
+  const settleError = settlement.errors.length ? settlement.errors.join('; ') : null;
+  if (evalError || settleError) {
+    const err = new Error([evalError, settleError].filter(Boolean).join('; '));
     err.partial = { settled, evaluation, missed, reason };
     throw err;
   }
@@ -432,9 +444,16 @@ async function markToMarket(open, proposal) {
   const p = open.payload;
   const snap = proposal.snap;
   let debit = null, source = null;
-  if (proposal.quotes && proposal.quotes.short && proposal.quotes.long && proposal.expiry === p.expiry) {
-    const s = proposal.quotes.short, l = proposal.quotes.long;
-    if (s.mid > 0 && l.mid > 0) { debit = s.mid - l.mid; source = 'chain-mid'; }
+  const sameSpread = proposal.expiry === p.expiry && proposal.shortK === p.shortK && proposal.longK === p.longK;
+  const mids = (q) => q && q.short && q.long && q.short.mid > 0 && q.long.mid > 0 && q.source !== 'model';
+  if (sameSpread && mids(proposal.quotes)) {
+    debit = proposal.quotes.short.mid - proposal.quotes.long.mid;
+    source = 'chain-mid';
+  } else if (snap.complete && p.expiry && p.shortK && p.longK) {
+    try {
+      const cred = await creditFor(snap, { shortK: p.shortK, longK: p.longK }, p.expiry);
+      if (mids(cred)) { debit = cred.short.mid - cred.long.mid; source = 'chain-mid'; }
+    } catch (e) { log.warn('box.mark_quote_failed', { week: open.week, error: e.message }); }
   }
   if (debit == null && snap.complete) {
     const ms = Date.parse(p.expiry + 'T21:00:00Z') - Date.now();

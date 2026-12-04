@@ -167,12 +167,18 @@ async function yahooChain(expiry, shortK, longK) {
   const root = 'https://query2.finance.yahoo.com/v7/finance/options/SPY';
   const first = await fetchJson(root);
   const dates = (first.optionChain && first.optionChain.result && first.optionChain.result[0] && first.optionChain.result[0].expirationDates) || [];
-  const match = dates.find((sec) => {
-    const utc = new Date(sec * 1000).toISOString().slice(0, 10);
-    return utc === expiry || ymdFromUnix(sec) === expiry;
-  });
-  const json = match ? await fetchJson(root + '?date=' + match) : first;
+  const match = selectYahooExpiry(dates, expiry);
+  if (match == null) throw new Error('Yahoo has no SPY chain for ' + expiry);
+  const json = await fetchJson(root + '?date=' + match);
   return { provider: 'yahoo', ...parseYahooOptions(json, shortK, longK) };
+}
+
+function selectYahooExpiry(dates, expiry) {
+  for (const sec of dates || []) {
+    const utc = new Date(sec * 1000).toISOString().slice(0, 10);
+    if (utc === expiry || ymdFromUnix(sec) === expiry) return sec;
+  }
+  return null;
 }
 
 async function loadCredit({ spy, vix, shortK, longK, expiry }) {
@@ -202,5 +208,5 @@ async function loadCredit({ spy, vix, shortK, longK, expiry }) {
 
 module.exports = {
   setMarketDeps, withRetry, parseYahooChart, parseStooq, parseCboeHistory, parseYahooOptions,
-  loadSnapshot, loadCredit,
+  loadSnapshot, loadCredit, selectYahooExpiry,
 };

@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  let settingsDirty = false;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (n, d = 2) => Number.isFinite(+n) ? (+n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
   const usd = (n) => Number.isFinite(+n) ? ((n < 0 ? '−$' : '$') + Math.abs(+n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '—';
@@ -132,9 +133,10 @@
     ]);
     drawEquity(bt.curve || []);
     $('btNote').textContent = bt.curveNote || '';
-    if (data.settings) {
-      $('settings').account.value = data.settings.account;
-      $('settings').riskPercent.value = (data.settings.riskPct * 100).toFixed(2).replace(/\.00$/, '');
+    const form = $('settings');
+    if (data.settings && !settingsDirty && !form.contains(document.activeElement)) {
+      form.account.value = data.settings.account;
+      form.riskPercent.value = (data.settings.riskPct * 100).toFixed(2).replace(/\.00$/, '');
     }
   }
 
@@ -143,11 +145,13 @@
     catch (e) { if (e.message !== 'login') $('settingsMsg').textContent = e.message; }
   }
 
+  $('settings').addEventListener('input', () => { settingsDirty = true; });
   $('settings').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     try {
       await api('/api/contango-shield/settings', { method: 'POST', body: JSON.stringify({ account: Number(fd.get('account')), riskPercent: Number(fd.get('riskPercent')) }) });
+      settingsDirty = false;
       $('settingsMsg').textContent = 'Saved';
       await load(true);
     } catch (e) { if (e.message !== 'login') $('settingsMsg').textContent = e.message; }
