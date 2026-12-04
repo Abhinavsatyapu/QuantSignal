@@ -4,6 +4,7 @@
 const keyless = require("./keyless");
 const math = require("./portal-math");
 const lastgood = require("./lastgood");
+const store = require("./store");
 const { nyParts } = require("./oms/simbroker");
 
 const SECTORS = [["XLK", "Software & IT"], ["XLF", "Financials"], ["XLV", "Health Care"], ["XLE", "Energy"], ["XLI", "Industrials"], ["XLY", "Discretionary"], ["XLP", "Staples"], ["XLU", "Utilities"], ["XLB", "Materials"], ["XLRE", "Real Estate"], ["XLC", "Communication"]];
@@ -60,6 +61,9 @@ async function refresh() {
     state.at = Date.now();
     state.error = null;
     lastgood.set("portal-snapshot", built);
+    // Postgres copy: a cold start on a new instance shows the last real pass at once instead of empty pages.
+    store.saveCache("portal-snapshot", built, state.at).catch(() => {});
+    store.saveCache("portal-health", health(built), state.at).catch(() => {});
     return built;
   })().catch(e => { state.error = e.message; if (state.data) return state.data; throw e; }).finally(() => { if (state.running === job) state.running = null; });
   state.running = job;
@@ -230,6 +234,18 @@ function swingPack(gex, prior, fear, credit, reaction, vixPx) {
   };
 }
 
+// Per-page row counts and feed errors, saved so missing data can be found from the database.
+function health(d) {
+  const n = v => Array.isArray(v) ? v.length : v ? 1 : 0;
+  return {
+    at: d.updatedAt, session: d.session,
+    pages: { macro: n(d.fundamentals), quants: n(d.quants), blocks: (d.blocks || []).filter(b => b.value != null).length + "/" + n(d.blocks), cohorts: n(d.cohorts), strategies: n(d.strategies), plan: n(d.plan), fleet: n(d.fleet), grid: n(d.grid), pnl: n(d.pnl), rvol: n(d.rvol), weekly: n(d.weekly), stall: d.stall ? n(d.stall.rows || d.stall) : 0, airpocket: n(d.air), swing: d.swing ? n(d.swing.rows || d.swing) : 0, bots: n(d.bots), planner: n(d.planner), gex: n(d.gex) },
+    blanks: (d.blocks || []).filter(b => b.value == null).map(b => b.id + ": " + (b.note || "no value")),
+    sources: d.sources,
+  };
+}
+function marketHours(now = Date.now()) { const p = nyParts(now); return !!(p.regular || p.extended); }
+
 function snapshot(page, params) {
   if (!state.data) return { pending: true, error: state.error, page, message: state.error || "The first public-data pass is still running." };
   const d = state.data;
@@ -266,8 +282,11 @@ function snapshot(page, params) {
 function start(log) {
   const saved = lastgood.get("portal-snapshot");
   if (saved && saved.value && !state.data) { state.data = saved.value; state.at = 0; }
+  if (!state.data) store.loadCache().then(c => { if (!state.data && c["portal-snapshot"] && c["portal-snapshot"].data) { state.data = c["portal-snapshot"].data; state.at = 0; if (log) log("keyless portal: restored last pass from postgres"); } }).catch(() => {});
   const tick = () => refresh().then(() => log && log("keyless portal refreshed")).catch(e => log && log("keyless portal: " + e.message));
   tick();
-  setInterval(tick, 10 * 60e3).unref();
+  // Every 2 minutes while US stocks trade (04:00–20:00 ET), every 10 minutes otherwise.
+  let last = Date.now();
+  setInterval(() => { const gap = marketHours() ? 2 * 60e3 : 10 * 60e3; if (Date.now() - last >= gap - 5e3) { last = Date.now(); tick(); } }, 60e3).unref();
 }
 module.exports = { start, refresh, snapshot, _assemble: assemble };

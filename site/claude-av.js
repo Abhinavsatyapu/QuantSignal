@@ -108,5 +108,5 @@
   document.querySelectorAll('.nav[data-view="dashboard"]').forEach(b => b.addEventListener('click', () => setTimeout(loadQuotes, 50)));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadQuotes(); });
   loadQuotes().then(loadRegime);
-  setInterval(loadQuotes, 30000); setInterval(loadRegime, 300000);
+  setInterval(loadQuotes, 30000); setInterval(loadRegime, 120000);
 })();
