@@ -36,6 +36,7 @@ from .db import DB  # noqa: E402
 from .salab import DEFAULT_CONFIG, equity as book_equity  # noqa: E402
 from .strategies import LIBRARY, run as run_strategy  # noqa: E402
 
+STATARB_ENABLED = os.environ.get("QL_STATARB", "0") == "1"   # the Statistical Arbitrage Lab was retired (Dec 2026)
 POLL_SECONDS = 60          # without the price stream
 FAST_SECONDS = 2.0         # with the price stream: decisions every 2 s from in-memory prices
 SAVE_SECONDS = 10.0        # book persisted at least this often (immediately after any trade)
@@ -344,16 +345,20 @@ def run_loop(engine: LiveEngine, minutes: float, stop=lambda: False):
     deadline = time.time() + minutes * 60
     closed_polls = 0
     ab_at = 0.0
-    engine.stream.start(); engine.streaming = True
+    if STATARB_ENABLED:
+        engine.stream.start(); engine.streaming = True
     while time.time() < deadline and not stop():
         t0 = time.time()
         is_open = market_open()
         if engine.lease():
-            try:
-                s = engine.poll()
-                closed_polls = 0 if s.get("market_open") else closed_polls + 1
-            except Exception as e:
-                engine.log(f"live: error {e}")
+            if STATARB_ENABLED:
+                try:
+                    s = engine.poll()
+                    closed_polls = 0 if s.get("market_open") else closed_polls + 1
+                except Exception as e:
+                    engine.log(f"live: error {e}")
+            else:
+                closed_polls = 0 if is_open else closed_polls + 1
             if t0 - ab_at >= 60:
                 ab_at = t0
                 try:
@@ -366,7 +371,7 @@ def run_loop(engine: LiveEngine, minutes: float, stop=lambda: False):
         after_close = n.weekday() >= 5 or n.hour >= 16
         if closed_polls >= 3 and after_close and minutes < 600:
             break          # scheduled job: today's session is over, stop early
-        interval = FAST_SECONDS if is_open else POLL_SECONDS
+        interval = (FAST_SECONDS if is_open else POLL_SECONDS) if STATARB_ENABLED else POLL_SECONDS
         time.sleep(max(0.2, interval - (time.time() - t0)))
     engine.save_book(force=True)
     engine.release()
@@ -380,6 +385,9 @@ def main() -> int:
         print("DATABASE_URL (Postgres) is not set", file=sys.stderr)
         return 2
     eng = LiveEngine(Data(DB()), owner=f"github-{os.getpid()}")
+    if not STATARB_ENABLED and not any(r.get("status") != "stopped" for r in eng.ab.runs()):
+        print("nothing to run: the Statistical Arbitrage Lab is retired and no A-vs-B paper run is active")
+        return 0
     run_loop(eng, a.minutes)
     print("live run finished")
     return 0

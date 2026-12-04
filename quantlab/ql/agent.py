@@ -43,7 +43,7 @@ class Agent:
         self.stop_flag = False
         st = self.db.kv_get("agent_state") or {}
         self.state = {"enabled": st.get("enabled", True), "phase": "idle", "message": "starting", "log": st.get("log", [])[-150:],
-                      "queue": sorted(st.get("queue", []), key=lambda i: -1 if i.get("type") == "study" else (RESEARCH_STRATS.index(i["strategy"]) if i.get("strategy") in RESEARCH_STRATS else 99)), "done": st.get("done", 0), "last_tick": None, "scan_asof": st.get("scan_asof")}
+                      "queue": sorted([i for i in st.get("queue", []) if i.get("type") != "study"], key=lambda i: -1 if i.get("type") == "study" else (RESEARCH_STRATS.index(i["strategy"]) if i.get("strategy") in RESEARCH_STRATS else 99)), "done": st.get("done", 0), "last_tick": None, "scan_asof": st.get("scan_asof")}
 
     # ------------------------------------------------------------ plumbing
     def log(self, msg):
@@ -149,10 +149,6 @@ class Agent:
                 self.log(f"scan {res['asof']}: {res['candidates']} candidate pairs, {len(res['accepted'])} passed every test, {res['rejected_count']} rejected")
                 self._build_queue(res)
                 self._paper_update(res)
-                try:
-                    salab.paper_update(self.data, self.db, res, self.log)
-                except Exception as e:
-                    self.log(f"stat-arb paper: error {e}")
                 return
             if (self.db.kv_get("agent_version") or 1) < AGENT_VERSION:
                 self._migrate()
@@ -196,7 +192,7 @@ class Agent:
         pairs = [(r["y"], r["x"]) for r in scan_res["accepted"][:top]]
         done = {(r["summary"].get("pair"), r["summary"].get("strategy")) for r in self.db.runs("research", 3000) if r["summary"].get("scan") == scan_res["asof"]}
         studied = {r["summary"].get("pair") for r in self.db.runs("sa_study", 200) if r["summary"].get("scan") == scan_res["asof"]}
-        self.state["queue"] = ([{"type": "study", "pair": list(p), "scan": scan_res["asof"]} for p in pairs if f"{p[0]}/{p[1]}" not in studied]
+        self.state["queue"] = ([]
                                + [{"pair": list(p), "strategy": k, "scan": scan_res["asof"]} for k in RESEARCH_STRATS for p in pairs
                                   if (f"{p[0]}/{p[1]}", k) not in done])
         self.log(f"research queue: {len(pairs)} pairs × {len(RESEARCH_STRATS)} strategies = {len(self.state['queue'])} walk-forward tests")
