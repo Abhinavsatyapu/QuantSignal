@@ -32,6 +32,12 @@ h2.sec{margin:20px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px;font-size:12px;margin-top:8px}
 .tablewrap{overflow-x:auto}
 html.embed header.top{display:none}
+.gauge{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+.lean{border:1px solid #263345;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.55;background:#0f151d}
+.lean h3{margin:0 0 6px;font:600 11px "IBM Plex Mono",monospace;letter-spacing:.06em;color:#9aa6b5}
+.barw{height:8px;background:#1b2533;border-radius:4px;position:relative;margin:3px 0 8px}.barw i{position:absolute;top:0;bottom:0;border-radius:4px}
+.side{font-size:12px;line-height:1.6}.side ul{margin:4px 0 0 16px;padding:0}
+@media(max-width:900px){.gauge{grid-template-columns:1fr}}
 svg text{font-family:"IBM Plex Mono",monospace}
 @media(max-width:700px){.two{grid-template-columns:1fr}}
 </style>
@@ -83,6 +89,47 @@ function chart(f) {
     <text x="${L}" y="${mid + 30}" fill="#7d8a9b" font-size="9">customer Γ since 09:30 · blue = bought (crest building) · teal = sold (floor forming)</text>${ticks}</svg>`;
 }
 
+// BELOW / ABOVE: what a failure falls to and what a push meets, with the strikes that matter on each side.
+function sides(f) {
+  const rows = f.rows || [], S = f.spot, r = f.read;
+  const fmtK = x => `${x.K} <span class="${x.net > 0 ? "pos" : "neg"}">${big(x.net)}</span> (${pct((x.K / S - 1) * 100)})`;
+  const below = rows.filter(x => x.K < S).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 4).sort((a, b) => b.K - a.K);
+  const above = rows.filter(x => x.K > S).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 4).sort((a, b) => a.K - b.K);
+  const steps = (r.features || []).filter(ft => ft.kind === "CREST" && ft.lo > S && (!r.above || r.above.kind !== "VALLEY" || ft.lo < r.above.lo));
+  const deep = rows.slice().sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 6);
+  const gBelow = rows.filter(x => x.K < S).reduce((s, x) => s + x.net, 0), gAbove = rows.filter(x => x.K > S).reduce((s, x) => s + x.net, 0);
+  return `<div class="two side">
+    <div><b>BELOW</b> · a failure falls to ${esc(feat(r.below ? { ...r.below, dist: r.belowDist } : null))} · put wall ${n2(r.putWall)}
+      <br>dealer γ below spot <b class="${cls(gBelow)}">${big(gBelow)}</b> ${gBelow > 0 ? "(long: dips get bought)" : gBelow < 0 ? "(short: a drop can speed up)" : ""}
+      <br>biggest strikes below: ${below.map(fmtK).join(" · ") || "none"}</div>
+    <div><b>ABOVE</b> · a push meets ${esc(feat(r.above ? { ...r.above, dist: r.aboveDist } : null))} · steps ${steps.length ? steps.map(x => x.lo === x.hi ? x.lo : x.lo + "–" + x.hi).join(", ") : "none"} · call wall ${n2(r.callWall)}
+      <br>dealer γ above spot <b class="${cls(gAbove)}">${big(gAbove)}</b> ${gAbove > 0 ? "(long: rips get sold)" : gAbove < 0 ? "(short: a rally can speed up)" : ""}
+      <br>biggest strikes above: ${above.map(fmtK).join(" · ") || "none"}</div></div>
+  <div class="kv"><span>terrain <span class="tag t-${r.terrain}">${esc(r.terrain)}</span></span><span>score (±3%) <b>${n2(r.score)}</b></span><span>flip <b>${n2(r.flip)}</b></span><span>call / put wall <b>${n2(r.callWall)} / ${n2(r.putWall)}</b></span><span>book ±15% <b>${big(rows.reduce((s, x) => s + Math.abs(x.net), 0))}</b></span>
+    <span style="grid-column:1/-1">deepest strikes ${deep.map(fmtK).join(" · ")}</span></div>`;
+}
+// Right-side Flow Lean: customer delta / gamma since 09:30, contract lean, and the tape over the last 16 minutes.
+function lean(f) {
+  const fl = f.flow, t = f.tape, S = f.spot;
+  const bar = (v, max, col) => { const w = max > 0 ? Math.min(50, Math.abs(v) / max * 50) : 0; return `<div class="barw"><i style="left:${v < 0 ? 50 - w : 50}%;width:${w}%;background:${col}"></i><i style="left:50%;width:1px;background:#5f6b7b"></i></div>`; };
+  if (!fl) return `<div class="lean"><h3>3 · FLOW LEAN ${esc(f.symbol)}</h3><span class="dim">No 09:30 baseline yet this session; customer flow starts at the first poll after the open.</span>${tapeHtml(t)}</div>`;
+  const dSh = fl.custDelta / S, gSh = fl.custGamma / S, m = Math.max(Math.abs(dSh), Math.abs(gSh) * 10, 1);
+  const lean = fl.callsNet - fl.putsNet;
+  return `<div class="lean"><h3>3 · FLOW LEAN ${esc(f.symbol)} since ${hm(fl.since)}</h3>
+    customer Δ <b class="${cls(dSh)}" style="float:right">${big(dSh)} sh</b>${bar(dSh, m, dSh >= 0 ? "#3dce86" : "#e2454f")}
+    customer Γ <b class="${cls(gSh)}" style="float:right">${big(gSh)} sh/1%</b>${bar(gSh * 10, m, "#4a7fe0")}
+    <span class="dim">${gSh > 0 ? "crests building (customers bought gamma)" : gSh < 0 ? "floors forming (customers sold gamma)" : "no net gamma traded"}</span><br>
+    contract lean <b class="${cls(lean)}">${big(lean)}</b> <span class="dim">(calls net ${big(fl.callsNet)}, puts net ${big(fl.putsNet)}; ${big(fl.near).replace("+", "")} contracts traded within ±2% of spot)</span><br>
+    <b class="${dSh > 0 ? "pos" : "warn"}">${dSh > 0 ? "FLOW-SUPPORTED" : "NOT FLOW-SUPPORTED"}</b> <span class="dim">= customer Δ ${dSh > 0 ? ">" : "≤"} 0 (the measured leg); lean is shown for reference. Side is inferred from the strike's mid change between polls.</span>
+    ${tapeHtml(t)}</div>`;
+}
+function tapeHtml(t) {
+  if (!t) return '<p class="dim">Tape: 1-minute bars load once this name is scanned or opened.</p>';
+  return `<h3 style="margin-top:10px">BOOK &amp; TAPE, LAST 16 MIN (to ${hm(t.to)})</h3>
+    tape (lifts − hits) <b class="${cls(t.sig16)}">${big(t.sig16)}</b> · ${n2(t.x16)}× the session's typical 16 min<br>
+    since 09:30 <b class="${cls(t.sigDay)}">${big(t.sigDay)}</b> of ${big(t.vol).replace("+", "")} traded<br>
+    <span class="dim">Resting book (posted − pulled) and bid refill need a Level-2 feed, which is not connected.</span>`;
+}
 function render(d) {
   const f = d.focus, board = d.board || [], ign = d.ignitions || [];
   const disl = board.filter(b => b.dislocated);
@@ -105,13 +152,14 @@ function render(d) {
     above: ${esc(feat(b.above))}<br>below: ${esc(feat(b.below))}<br>
     <span class="dim">score ${n2(b.score)} · flip ${n2(b.flip)} · book ${big(b.book)}${b.rewrite ? " · " + esc(b.rewrite) : ""}</span></div>`).join("")}</div>
 
-  ${VIEW !== "gai" && f ? `<h2 class="sec">2 · Map — ${esc(f.symbol)} dealer book now (${esc(stamp(f.at))}, ${esc(f.source || "chain")})</h2>
-  <div class="read"><b>READ.</b> ${esc(f.symbol)} is ${esc(f.read.loc.toLowerCase())} at ${n2(f.spot)}${f.read.flip ? (f.spot >= f.read.flip ? ", above" : ", below") + " the flip " + n2(f.read.flip) : ""}. Terrain <b>${esc(f.read.terrain)}</b> — ${f.read.terrain === "AMPLIFIED" ? "dealer hedging adds to moves here" : f.read.terrain === "PINNED" ? "dealer hedging leans against moves here" : "no strong dealer lean"}. Next above: ${esc(feat({ ...f.read.above, dist: f.read.aboveDist }.kind ? { ...f.read.above, dist: f.read.aboveDist } : null))}. Next below: ${esc(feat({ ...f.read.below, dist: f.read.belowDist }.kind ? { ...f.read.below, dist: f.read.belowDist } : null))}.${f.rewrite ? " Overnight file: <b>" + esc(f.rewrite.verdict) + "</b>." : ""}</div>
+  ${f ? `<h2 class="sec">2 · ${VIEW === "gai" ? "Terrain gauge" : "Map"} — ${esc(f.symbol)} dealer book now (${esc(stamp(f.at))}, ${esc(f.source || "chain")})</h2>
+  <div class="read"><b>READ.</b> ${esc(f.symbol)} is ${esc(f.read.loc.toLowerCase())} at ${n2(f.spot)}${f.read.flip ? (f.spot >= f.read.flip ? ", above" : ", below") + " the flip " + n2(f.read.flip) : ""}. Terrain <b>${esc(f.read.terrain)}</b> — ${f.read.terrain === "AMPLIFIED" ? "dealer hedging adds to moves here" : f.read.terrain === "PINNED" ? "dealer hedging leans against moves here" : "no strong dealer lean"}. Next above: ${esc(feat(f.read.above ? { ...f.read.above, dist: f.read.aboveDist } : null))}. Next below: ${esc(feat(f.read.below ? { ...f.read.below, dist: f.read.belowDist } : null))}.${f.rewrite ? " Overnight file: <b>" + esc(f.rewrite.verdict) + "</b>." : ""}</div>
+  <div class="gauge"><div>
   <div class="tablewrap">${chart(f)}</div>
-  <div class="two"><div><b>BELOW</b> · a failure falls to ${esc(feat(f.read.below ? { ...f.read.below, dist: f.read.belowDist } : null))} · put wall ${n2(f.read.putWall)}</div><div><b>ABOVE</b> · a push meets ${esc(feat(f.read.above ? { ...f.read.above, dist: f.read.aboveDist } : null))} · call wall ${n2(f.read.callWall)}</div></div>
-  <div class="kv"><span>score (±3%) <b>${n2(f.read.score)}</b></span><span>flip <b>${n2(f.read.flip)}</b></span><span>call / put wall <b>${n2(f.read.callWall)} / ${n2(f.read.putWall)}</b></span>
-    ${f.flow ? `<span>customer Δ since ${hm(f.flow.since)} <b class="${cls(f.flow.custDelta)}">$${big(f.flow.custDelta)}</b></span><span>customer Γ (all / at+above) <b class="${cls(f.flow.custGamma)}">${big(f.flow.custGamma)} / ${big(f.flow.custGammaAbove)}</b></span><span>net contracts calls / puts <b>${big(f.flow.callsNet)} / ${big(f.flow.putsNet)}</b></span><span class="dim">${f.flow.signed} strikes signed by mid change</span>` : '<span class="dim">flow: no 09:30 baseline yet this session</span>'}</div>
+  ${sides(f)}
+  </div>${lean(f)}</div>` : ""}
 
+  ${VIEW !== "gai" && f ? `
   <h2 class="sec">3 · Rewrite — prior close book vs this morning's book (new open interest)</h2>
   ${f.rewrite ? `<div class="tablewrap"><table class="score"><thead><tr><th>Strike</th><th>Close ${esc(f.rewrite.closeDay)}</th><th>This morning</th></tr></thead><tbody>
     ${(f.rewrite.strikes || []).map(s => `<tr><td>${s.K}</td><td>${big(s.close)}</td><td class="${cls(s.morning)}">${big(s.morning)}</td></tr>`).join("") || '<tr><td colspan="3">No valley strikes within 5% at the close.</td></tr>'}
@@ -125,6 +173,11 @@ function render(d) {
   ${f.iv && f.iv.length ? `<div class="tablewrap"><table class="score"><thead><tr><th>Session</th><th>≤7 d</th><th>8–30 d</th><th>&gt;30 d</th><th>Term (front/back)</th></tr></thead><tbody>
     ${f.iv.slice().reverse().map(r => `<tr><td>${esc(r.day)}</td><td>${n2(r.front)}</td><td>${n2(r.mid)}</td><td>${n2(r.back)}</td><td class="${r.term > 1.1 ? "neg" : ""}">${n2(r.term)}</td></tr>`).join("")}</tbody></table></div><p class="dim">Term &gt; 1 = front priced above back (inverted, fear in the front).</p>` : '<p class="dim">IV history starts with this page; one row per session.</p>'}` : ""}
 
+  ${VIEW !== "map" && ign.some(r => r.decision) ? `<h2 class="sec">4 · Verdicts now — latched at the decision bar</h2>
+  <div class="cards">${ign.filter(r => r.decision).map(r => `<div class="card2" data-s="${esc(r.symbol)}"><b>${esc(r.symbol)}</b><span class="tag v-${r.verdict}">${esc(r.verdict)}</span><span class="tag">${esc(r.state)} ${hm(r.decision.mins)}</span><br>
+    <span class="tag t-${r.terrainAtPush ? r.terrainAtPush.terrain : "OTHER"}">${esc(r.terrainAtPush ? r.terrainAtPush.terrain : "—")}</span> cust Δ <span class="${cls(r.flow && r.flow.custDelta)}">$${big(r.flow && r.flow.custDelta)}</span><br>
+    push ${hm(r.push.mins)} ${pct(r.push.pct)} · decision ${n2(r.decision.px)} at ${hm(r.decision.mins)}<br>
+    since decision <span class="${cls(r.forward && r.forward.since)}">${r.forward ? pct(r.forward.since) : "—"}</span> · ext <span class="pos">${r.forward ? pct(r.forward.ext) : "—"}</span> · MAE <span class="neg">${r.forward ? pct(r.forward.mae) : "—"}</span>${r.forward && r.forward.final ? " · final" : ""}</div>`).join("")}</div>` : ""}
   ${VIEW !== "map" ? `<h2 class="sec">6 · Ignitions today — every +1.5% push from the open by 10:30 ET · ${ign.length} so far</h2>
   <div class="tablewrap"><table class="score"><thead><tr><th>Sym</th><th>Gap</th><th>Push</th><th>Size</th><th>VWAP</th><th>Vol pace</th><th>vs SPY</th><th>Terrain at push</th><th>Above</th><th>Cust Δ</th><th>Cust Γ ↑</th><th>State</th><th>Verdict</th><th>Since</th><th>MAE</th><th>Ext</th></tr></thead><tbody>
     ${ign.length ? ign.map(r => `<tr><td><button class="go" data-s="${esc(r.symbol)}">${esc(r.symbol)}</button></td><td class="${cls(r.gap)}">${pct(r.gap)}</td><td>${hm(r.push.mins)}</td><td class="pos">${pct(r.push.pct)}</td><td>${r.push.aboveVwap == null ? "—" : r.push.aboveVwap ? "above" : '<span class="neg">below</span>'}</td><td>${r.push.pace == null ? "—" : n2(r.push.pace) + "×"}</td><td class="${cls(r.push.rel)}">${r.push.rel == null ? "—" : (r.push.rel > 0 ? "+" : "") + n2(r.push.rel) + " pp"}</td><td>${r.terrainAtPush ? `<span class="tag t-${r.terrainAtPush.terrain}">${r.terrainAtPush.terrain}</span> ${esc((r.terrainAtPush.loc || "").toLowerCase())}` : "—"}</td><td>${r.above ? esc(feat(r.above)) : "—"}</td><td class="${cls(r.flow && r.flow.custDelta)}">${r.flow ? "$" + big(r.flow.custDelta) : "—"}</td><td class="${cls(r.flow && r.flow.custGammaAbove)}">${r.flow ? big(r.flow.custGammaAbove) : "—"}</td><td>${esc(r.state || "PENDING")}${r.decision ? " " + hm(r.decision.mins) : ""}</td><td><span class="tag v-${r.verdict}">${esc(r.verdict)}</span></td><td class="${cls(r.forward && r.forward.since)}">${r.forward ? pct(r.forward.since) : "—"}</td><td class="neg">${r.forward ? pct(r.forward.mae) : "—"}</td><td class="pos">${r.forward ? pct(r.forward.ext) : "—"}</td></tr>`).join("") : `<tr><td colspan="16">${d.clock && d.clock.trading && d.clock.mins < 570 ? "Session not open yet. Pushes are scanned 09:31–10:30 ET." : "No +1.5% push from the open by 10:30 ET logged this session."}</td></tr>`}

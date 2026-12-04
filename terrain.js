@@ -219,12 +219,23 @@ function detail(sym) {
     symbol: sym, spot: last.spot, at: last.at, source: last.source, mins: last.mins,
     rows: last.rows.map(r => ({ K: r.K, net: r.net })), flowK: flow ? flow.perK : [],
     read: { ...read, features: read.features },
-    flow: flow && { custDelta: flow.custDelta, custGamma: flow.custGamma, custGammaAbove: flow.custGammaAbove, callsNet: flow.callsNet, putsNet: flow.putsNet, signed: flow.signed, since: b.base930.mins },
+    flow: flow && { custDelta: flow.custDelta, custGamma: flow.custGamma, custGammaAbove: flow.custGammaAbove, callsNet: flow.callsNet, putsNet: flow.putsNet, signed: flow.signed, near: flow.near, since: b.base930.mins },
+    tape: tapeOf(mb),
     rewrite: close && b.morning ? { ...M.rewriteOf(close.rows, b.morning.rows, b.morning.spot), closeDay: close.day, closeScore: closeRead && closeRead.score, closeFlip: closeRead && closeRead.flip } : null,
     pre, premarketNote: mb ? null : "1-minute bars load for a name once it is scanned or opened here.",
     iv: S.iv[sym] || [],
     reads: (b.reads || []).slice(-40),
   };
+}
+// Tick-rule tape: signed volume over the last 16 minutes vs the session's typical 16 minutes.
+function tapeOf(mb) {
+  if (!mb || !mb.bars || mb.bars.length < 3) return null;
+  let last = mb.prevClose, sign = 0;
+  const sig = mb.bars.map(b => { const s = last == null ? 0 : Math.sign(b.close - last); if (s) sign = s; last = b.close; return sign * (b.volume || 0); });
+  const n = sig.length, w = 16, sig16 = sig.slice(-w).reduce((a, b) => a + b, 0);
+  const wins = []; for (let i = w; i <= n; i += w) wins.push(Math.abs(sig.slice(i - w, i).reduce((a, b) => a + b, 0)));
+  const typ = wins.length ? wins.reduce((a, b) => a + b, 0) / wins.length : null;
+  return { to: mb.bars.at(-1).mins + 1, sig16, x16: typ ? Math.abs(sig16) / typ : null, sigDay: sig.reduce((a, b) => a + b, 0), vol: mb.bars.reduce((a, b) => a + (b.volume || 0), 0) };
 }
 function blocks(list, size) {
   const out = new Map();

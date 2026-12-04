@@ -128,7 +128,7 @@ function readTerrain(rows, spot, flipInfo) {
 // strike's mid rose, sold if it fell (no tick-level side in public chains). Customer Γ > 0 = crests building.
 function flowOf(base, now, spot) {
   const a = new Map((base || []).map(r => [r.K, r]));
-  let custDelta = 0, custGamma = 0, custGammaAbove = 0, signed = 0, bought = [], callsNet = 0, putsNet = 0;
+  let custDelta = 0, custGamma = 0, custGammaAbove = 0, signed = 0, bought = [], callsNet = 0, putsNet = 0, near = 0;
   const perK = [];
   for (const r of now || []) {
     const p = a.get(r.K); if (!p) continue;
@@ -136,6 +136,7 @@ function flowOf(base, now, spot) {
     const sc = r.cm != null && p.cm != null ? Math.sign(r.cm - p.cm) : 0;
     const sp = r.pm != null && p.pm != null ? Math.sign(r.pm - p.pm) : 0;
     const nc = sc * dc, np = sp * dp;                       // contracts, + = customers bought
+    if (Math.abs(r.K / spot - 1) <= 0.02) near += dc + dp;
     if (sc || sp) signed++;
     callsNet += nc; putsNet += np;
     const d = (nc * r.cd + np * r.pd) * 100 * spot;         // $ delta
@@ -143,7 +144,7 @@ function flowOf(base, now, spot) {
     custDelta += d; custGamma += g; if (r.K >= spot) custGammaAbove += g;
     perK.push({ K: r.K, g, nc, np, cg: r.cg, pg: r.pg, cd: r.cd, pd: r.pd });
   }
-  return { custDelta, custGamma, custGammaAbove, callsNet, putsNet, perK, signed };
+  return { custDelta, custGamma, custGammaAbove, callsNet, putsNet, perK, signed, near };
 }
 
 // Overnight rewrite: prior close ladder vs the morning ladder at the valley strikes near spot.
