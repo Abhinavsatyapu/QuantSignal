@@ -29,11 +29,18 @@ function observe(chain) {
   try {
     if (!chain || !(chain.spot > 0) || !chain.symbol) return;
     const now = Date.now(), p = nyParts(now);
-    if (!p.trading) return;
-    rollDay(p.day);
     const rows = M.ladderOf(chain, now);
     if (rows.length < 5) return;
     const flip = M.flipOf(chain, now);
+    if (!p.trading) {
+      // Weekend / holiday: refresh the map's latest book only; session state (gaps, 09:30 baseline, close file) stays.
+      const b0 = S.books[chain.symbol] || (S.books[chain.symbol] = { reads: [] });
+      b0.last = { mins: p.mins, at: new Date(now).toISOString(), spot: chain.spot, rows, flip: flip && flip.flip, netAtSpot: flip && flip.netAtSpot, source: chain.source };
+      b0.expiries = M.expiriesOf(chain, now);
+      dirty = true;
+      return;
+    }
+    rollDay(p.day);
     const read = M.readTerrain(rows, chain.spot, flip);
     const b = S.books[chain.symbol] || (S.books[chain.symbol] = { reads: [] });
     const point = { mins: p.mins, at: new Date(now).toISOString(), spot: chain.spot, rows, flip: flip && flip.flip, netAtSpot: flip && flip.netAtSpot, source: chain.source };

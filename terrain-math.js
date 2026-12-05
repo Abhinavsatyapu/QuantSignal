@@ -18,8 +18,10 @@ function bs(S, K, T, iv) {
   const d1 = (Math.log(S / K) + (0.04 + iv * iv / 2) * T) / (iv * Math.sqrt(T));
   return { gamma: Math.exp(-d1 * d1 / 2) / Math.sqrt(2 * Math.PI) / (S * iv * Math.sqrt(T)), dCall: ncdf(d1) };
 }
+// Years to the 16:00 ET close of the expiry day; 0 once it has expired (expired contracts leave the book).
 function yearsTo(expIso, nowMs) {
   const exp = Date.parse(expIso + "T21:00:00Z");           // 16:00 ET close (approx; DST error ≤ 1 h)
+  if (exp <= nowMs) return 0;
   return Math.max((exp - nowMs) / (365 * 864e5), 1 / (365 * 24));
 }
 
@@ -59,7 +61,7 @@ function flipOf(chain, nowMs) {
   const S = chain.spot, legs = [];
   for (const o of chain.legs || []) {
     if (!(o.K > 0 && o.oi > 0 && o.iv > 0) || !o.expIso) continue;
-    const T = yearsTo(o.expIso, nowMs); if (T > 60 / 365) continue;
+    const T = yearsTo(o.expIso, nowMs); if (T <= 0 || T > 60 / 365) continue;
     legs.push([o.cp === "C" ? 1 : -1, o.K, T, o.iv, o.oi]);
   }
   if (!legs.length) return null;
@@ -232,7 +234,7 @@ function ivBuckets(chain, nowMs) {
   const S = chain.spot, b = { front: [], mid: [], back: [] };
   for (const o of chain.legs || []) {
     if (!(o.iv > 0) || !o.expIso || Math.abs(o.K / S - 1) > 0.03) continue;
-    const d = yearsTo(o.expIso, nowMs) * 365;
+    const d = yearsTo(o.expIso, nowMs) * 365; if (d <= 0) continue;
     (d <= 7 ? b.front : d <= 30 ? b.mid : b.back).push(o.iv * 100);
   }
   const f = median(b.front), m = median(b.mid), k = median(b.back);
@@ -268,7 +270,7 @@ function oiMap(chain, nowMs) {
   const out = {};
   for (const o of chain.legs || []) {
     if (!o.expIso || !(o.K > 0) || Math.abs(o.K / chain.spot - 1) > 0.08) continue;
-    if (yearsTo(o.expIso, nowMs) * 365 > 45) continue;
+    const dd = yearsTo(o.expIso, nowMs) * 365; if (dd <= 0 || dd > 45) continue;
     out[o.expIso + "|" + o.cp + "|" + o.K] = o.oi || 0;
   }
   return out;
