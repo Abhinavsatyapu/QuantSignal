@@ -76,10 +76,6 @@ const I = {
 // [section, [title, description, href | null (planned), icon, tag]]
 // [section, [title, description, href | null (planned), icon, tag]]
 const S = [
-  ['Paper Strategies', [
-    ['Contango Shield — Weekly SPY Put Spread', 'Sells a 1-week SPY put spread (0.8σ / 2σ) each Friday when SPY > 100-day, VIX < 25 and VIX/VIX3M < 0.9. Live option legs, ✓/✗ rules, early-exit alerts, paper P&L, backtest and ML log. Paper only.', '/contango-shield', 'shield', 'live'],
-    ['Pullback-Squeeze Weekly Long', 'Friday-close scan of 76 large US stocks: uptrend, pullback, squeeze, strong close, QQQ above its 50-day. Buys Monday open, 8% stop, sells Friday close. ✓/✗ per rule per stock. Watch only, paper.', '/pullback-squeeze', 'chart', 'live'],
-  ]],
   ['Macro Review', [
     ['Macro Fundamentals', 'OHLCV for the major ETFs and VIX from Yahoo daily bars. Session change, 5/20/60-session returns, and RVOL.', '/macro', 'chart', 'live'],
     ['Macro Quants', 'Sector ETFs versus SPY. Phase is the 50-day and 200-day EMA rule documented on the page. Leaders and laggards are the 20-session relative return.', '/macro-quants', 'ratio', 'live'],
@@ -112,6 +108,10 @@ const S = [
   ]],
   ['Grids', [
     ['Grids — Market making bot', 'Your Binance grid bot: grid of buys and sells around the price, round-trip PnL, live order grid, optional Coin-M hedge and Telegram control. Binance TESTNET until you approve live. Opens inside this portal (same sign-in).', '/grids/', 'grid', 'live'],
+  ]],
+  ['Paper Strategies', [
+    ['Contango Shield — Weekly SPY Put Spread', 'Sells a 1-week SPY put spread (0.8σ / 2σ) each Friday when SPY > 100-day, VIX < 25 and VIX/VIX3M < 0.9. Live option legs, ✓/✗ rules, early-exit alerts, paper P&L, backtest and ML log. Paper only.', '/contango-shield', 'shield', 'live'],
+    ['Pullback-Squeeze Weekly Long', 'Friday-close scan of 76 large US stocks: uptrend, pullback, squeeze, strong close, QQQ above its 50-day. Buys Monday open, 8% stop, sells Friday close. ✓/✗ per rule per stock. Watch only, paper.', '/pullback-squeeze', 'chart', 'live'],
   ]],
   ['Quant Signals', [
     ['Trading Terminal', 'US stock perps, market regime, stock vs perp, and the live scanner.', '/terminal', 'terminal', 'live'],
