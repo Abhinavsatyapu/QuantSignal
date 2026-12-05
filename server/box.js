@@ -616,7 +616,8 @@ async function liveBoard() {
     const yearFrac = Math.max((Date.parse(p.expiry + 'T21:00:00Z') - now.getTime()) / (365.25 * 864e5), 1 / 252 / 4);
     const spreadValue = Number.isFinite(q.vix) ? math.modelMarkDebit(q.spy, q.vix, p.shortK, p.longK, yearFrac) : null;
     const unrealized = spreadValue == null ? null : (p.credit - spreadValue) * 100 * (p.lots || 0) - math.commissionFor(p.lots || 0);
-    position = { week: open.week, shortK: p.shortK, longK: p.longK, lots: p.lots, distance, distancePct: distance / p.shortK * 100, spreadValue, unrealized, source: 'model' };
+    position = { week: open.week, shortK: p.shortK, longK: p.longK, lots: p.lots, distance, distancePct: distance / p.shortK * 100, spreadValue, unrealized, source: 'model',
+      advice: math.earlyExitAdvice({ spy: q.spy, shortK: p.shortK, expiry: p.expiry, now }) };
   }
   const ageMs = q.asOf ? Date.now() - Date.parse(q.asOf) : null;
   return {
@@ -691,12 +692,16 @@ async function summaryLite() {
         { action: 'BUY', type: 'PUT', strike: longK, expiry, qty: n, symbol: math.occSymbol('SPY', expiry, 'P', longK) },
       ],
       placeAt: `Friday ${week}, 3:25–4:00 PM ET (1:55–2:30 AM IST Saturday), only if every rule is ✓`,
+      exitPlan: `Early exit: buy back both legs at the close of any day before ${expiry} when SPY closes below ${shortK}. Otherwise let it expire.`,
     };
   }
   return {
     rules: g ? g.rows.map((r) => ({ label: r.label, pass: !!r.pass, detail: r.detail })) : [],
     order,
-    openPosition: open ? { week: open.week, ...open.payload, legs: [
+    exitRule: math.RULES.earlyExit,
+    openPosition: open ? { week: open.week, ...open.payload,
+      advice: live && live.position ? live.position.advice : math.earlyExitAdvice({ spy: live && live.spy, shortK: open.payload.shortK, expiry: open.payload.expiry, now: nowDate() }),
+      legs: [
       { action: 'SOLD', type: 'PUT', strike: open.payload.shortK, symbol: math.occSymbol('SPY', open.payload.expiry, 'P', open.payload.shortK) },
       { action: 'BOUGHT', type: 'PUT', strike: open.payload.longK, symbol: math.occSymbol('SPY', open.payload.expiry, 'P', open.payload.longK) }] } : null,
     id: 'contango-shield', name: 'Contango Shield', href: '/contango-shield', kind: 'SPY weekly put spread', status: 'paper',

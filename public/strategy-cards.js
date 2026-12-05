@@ -43,12 +43,15 @@
       const p = s.openPosition;
       html += `<h4>Open paper position · week ${esc(p.week)}</h4>` + legsTable(p.legs.map((l) => ({ ...l, expiry: p.expiry })), false) +
         `<div class="strat-row">Lots <b>${esc(p.lots)}</b> · credit <b>${esc(num(p.credit))}</b> · expires <b>${esc(p.expiry)}</b></div>`;
+      const adv = p.advice || {};
+      if (adv.text) html += `<div class="strat-row"><span class="strat-state ${adv.level === 'exit' ? 'off' : adv.level === 'ok' ? 'on' : 'wait'}">EARLY EXIT · ${esc((adv.level || '').toUpperCase())}</span></div><div class="strat-detail">${esc(adv.text)}</div>`;
     }
     const o = s.order;
     if (o) {
       const all = (s.rules || []).every((r) => r.pass);
       html += `<h4>${all ? 'Options to trade this Friday' : 'Options if the rules turn ✓ by Friday'}</h4>` + legsTable(o.legs, true) +
         `<div class="strat-row"><span>Credit ≈ <b>$${esc(num(o.creditModel))}</b> (model)</span><span>Max loss <b>${esc(usd(o.maxLoss))}</b></span><span>Max profit <b>${esc(usd(o.maxProfit))}</b></span><span>Breakeven <b>${esc(num(o.breakeven))}</b></span></div>` +
+        `<div class="strat-row"><b>Exit plan:</b>&nbsp;${esc(o.exitPlan || '')}</div>` +
         `<div class="strat-row k">${esc(o.placeAt)}. Sized for ${esc(usd(o.account))} at ${esc(pct(o.riskPct * 100, 1))} risk. Strikes move with SPY and VIX until Friday.</div>`;
     }
     return html;

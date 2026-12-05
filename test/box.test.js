@@ -32,6 +32,12 @@ test('gates, strikes, lots, black-scholes, and settlement', () => {
     { week: '2026-12-04', expiry: '2026-12-11', shortK: 485 });
   assert.equal(exitBar.date, '2026-12-08');
   const ee = math.earlyExitPnl({ credit: 1.2, debit: 3, n: 2 });
+  const wed = new Date('2026-12-09T18:00:00Z'); // 1 PM ET Wednesday
+  assert.equal(math.earlyExitAdvice({ spy: 720, shortK: 712, expiry: '2026-12-11', now: wed }).level, 'ok');
+  assert.equal(math.earlyExitAdvice({ spy: 714, shortK: 712, expiry: '2026-12-11', now: wed }).level, 'watch');
+  assert.match(math.earlyExitAdvice({ spy: 710, shortK: 712, expiry: '2026-12-11', now: wed }).text, /EXIT SIGNAL/);
+  assert.match(math.earlyExitAdvice({ spy: 710, shortK: 712, expiry: '2026-12-11', now: new Date('2026-12-09T20:50:00Z') }).text, /EXIT NOW/);
+  assert.equal(math.earlyExitAdvice({ spy: 710, shortK: 712, expiry: '2026-12-11', now: new Date('2026-12-11T18:00:00Z') }).level, 'settle');
   assert.equal(math.occSymbol('SPY', '2026-12-11', 'P', 712), 'SPY261211P00712000');
   assert.equal(ee.pnl, (1.2 - 3) * 100 * 2 - 0.65 * 2 * 2 * 2); // open + close, 2 legs, 2 lots
   const spyB = [{ date: '2026-12-04', close: 500 }, { date: '2026-12-07', close: 499 }, { date: '2026-12-08', close: 498 },

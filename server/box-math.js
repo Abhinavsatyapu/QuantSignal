@@ -380,6 +380,34 @@ function earlyExitPnl({ credit, debit, n }) {
   return { debit, perShare: credit - debit, gross, commission, pnl: gross - commission };
 }
 
+/**
+ * Early-exit suggestion for an open spread (v2 rule: buy back at the close of any day before expiry
+ * when SPY closes below the short strike). Levels: ok, watch (within 0.5% of the short strike),
+ * exit (SPY below the short strike now: exit at today's close if it stays there), settle (expiry day).
+ */
+function earlyExitAdvice({ spy, shortK, expiry, now = new Date() }) {
+  if (!Number.isFinite(spy) || !Number.isFinite(shortK)) return { level: 'unknown', text: 'Waiting for a SPY price.' };
+  const et = etParts(now);
+  const distance = spy - shortK;
+  const distancePct = distance / shortK * 100;
+  const closeIst = '3:50–4:00 PM ET (2:20–2:30 AM IST)';
+  const base = { trigger: shortK, distance, distancePct };
+  if (expiry && et.ymd >= expiry) {
+    return { ...base, level: 'settle', text: `Expiry day: the spread settles at today's close. ${distance < 0 ? 'SPY is below the short strike; close it before the bell to avoid assignment.' : 'No action needed if SPY stays above ' + shortK + '.'}` };
+  }
+  const session = marketSession(now);
+  if (distance < 0) {
+    const late = session === 'open' && et.minutes >= 15 * 60 + 45;
+    return { ...base, level: 'exit', text: late
+      ? `EXIT NOW: SPY ${spy.toFixed(2)} is below the ${shortK} short strike into the close. Buy back the spread before 4:00 PM ET.`
+      : `EXIT SIGNAL: SPY ${spy.toFixed(2)} is below the ${shortK} short strike. Rule: if SPY is still below ${shortK} at ${closeIst}, buy back the spread at the close.` };
+  }
+  if (distancePct < 0.5) {
+    return { ...base, level: 'watch', text: `WATCH: SPY is only ${distance.toFixed(2)} (${distancePct.toFixed(2)}%) above the ${shortK} short strike. Exit at the close if it closes below ${shortK}.` };
+  }
+  return { ...base, level: 'ok', text: `OK: SPY is ${distance.toFixed(2)} (${distancePct.toFixed(2)}%) above the ${shortK} short strike. Early exit triggers only on a close below ${shortK}.` };
+}
+
 /** OCC option symbol, e.g. SPY261211P00712000. */
 function occSymbol(root, expiryYmd, type, strike) {
   const [y, m, d] = expiryYmd.split('-');
@@ -458,7 +486,7 @@ function backtestEquity(trades, scale = 0.5) {
 }
 
 module.exports = {
-  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE, RULES, earlyExitBar, earlyExitPnl, occSymbol, ML_FEATURES, mlFeatures, ruleOutcome,
+  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE, RULES, earlyExitBar, earlyExitPnl, earlyExitAdvice, occSymbol, ML_FEATURES, mlFeatures, ruleOutcome,
   normCdf, bsPut, weeklySigma, strikes, commissionFor, lots, economics, settlementPnl, marketSession,
   chainCredit, modelCredit, modelMarkDebit, etParts, addDays, daysBetween, entryFriday, expiryFor,
   inEvalWindow, fridayBeforeClose, closedFriday, nextEvaluation, gates, snapshotComplete, buildSnapshot,

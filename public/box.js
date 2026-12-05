@@ -209,9 +209,12 @@
       ? 'If entered now: sell ' + s.shortK + ' / buy ' + s.longK + ' · SPY ' + num(d.spy) + ' · VIX ' + num(d.vix) + ' · VIX3M ' + num(d.vix3m) + ' · ' + (d.vixNote || '')
       : 'Waiting for a live price.';
     const pos = d.position;
-    $('liveOpen').textContent = pos
-      ? 'SPY is ' + usd(pos.distance) + ' (' + pct(pos.distancePct, 2) + ') from the short ' + pos.shortK + ' strike. Spread value ' + num(pos.spreadValue) + ' · unrealized ' + usd(pos.unrealized) + ' (model)'
-      : '';
+    const lo = $('liveOpen');
+    if (pos) {
+      const a = pos.advice || {};
+      const color = a.level === 'exit' ? 'var(--red)' : a.level === 'watch' || a.level === 'settle' ? 'var(--amber)' : 'var(--green)';
+      lo.innerHTML = `<strong style="color:${color}">${esc(a.text || '')}</strong><br>Spread value ${esc(num(pos.spreadValue))} · unrealized ${esc(usd(pos.unrealized))} (model)`;
+    } else lo.textContent = 'No open spread. Early exit rule: buy back at the close of any day SPY closes below the short strike before expiry.';
   }
   let liveTimer = null;
   async function tickLive() {
