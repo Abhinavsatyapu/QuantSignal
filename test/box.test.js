@@ -32,6 +32,7 @@ test('gates, strikes, lots, black-scholes, and settlement', () => {
     { week: '2026-12-04', expiry: '2026-12-11', shortK: 485 });
   assert.equal(exitBar.date, '2026-12-08');
   const ee = math.earlyExitPnl({ credit: 1.2, debit: 3, n: 2 });
+  assert.equal(math.occSymbol('SPY', '2026-12-11', 'P', 712), 'SPY261211P00712000');
   assert.equal(ee.pnl, (1.2 - 3) * 100 * 2 - 0.65 * 2 * 2 * 2); // open + close, 2 legs, 2 lots
   const spyB = [{ date: '2026-12-04', close: 500 }, { date: '2026-12-07', close: 499 }, { date: '2026-12-08', close: 498 },
     { date: '2026-12-09', close: 497 }, { date: '2026-12-10', close: 496 }, { date: '2026-12-11', close: 495 }];

@@ -380,6 +380,12 @@ function earlyExitPnl({ credit, debit, n }) {
   return { debit, perShare: credit - debit, gross, commission, pnl: gross - commission };
 }
 
+/** OCC option symbol, e.g. SPY261211P00712000. */
+function occSymbol(root, expiryYmd, type, strike) {
+  const [y, m, d] = expiryYmd.split('-');
+  return `${root}${y.slice(2)}${m}${d}${type}${String(Math.round(strike * 1000)).padStart(8, '0')}`;
+}
+
 const ML_FEATURES = ['vix', 'term_ratio', 'spy_vs_sma100', 'spy_vs_sma200', 'ret5', 'ret20', 'rv20', 'vrp', 'credit_to_width'];
 
 /** Same features as data/box/ml_seed.csv, computed from a snapshot at decision time. */
@@ -452,7 +458,7 @@ function backtestEquity(trades, scale = 0.5) {
 }
 
 module.exports = {
-  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE, RULES, earlyExitBar, earlyExitPnl, ML_FEATURES, mlFeatures, ruleOutcome,
+  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE, RULES, earlyExitBar, earlyExitPnl, occSymbol, ML_FEATURES, mlFeatures, ruleOutcome,
   normCdf, bsPut, weeklySigma, strikes, commissionFor, lots, economics, settlementPnl, marketSession,
   chainCredit, modelCredit, modelMarkDebit, etParts, addDays, daysBetween, entryFriday, expiryFor,
   inEvalWindow, fridayBeforeClose, closedFriday, nextEvaluation, gates, snapshotComplete, buildSnapshot,

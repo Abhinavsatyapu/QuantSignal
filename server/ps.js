@@ -160,8 +160,9 @@ async function runCycle({ owner = 'manual', force = false } = {}) {
         const picked = s.picks.some((p) => p.tkr === l.tkr);
         if (await ml.logEvent({ strategy: STRATEGY, key: week + ':' + l.tkr, kind: picked ? 'trade' : 'candidate', date: week, features: l.features, meta: { tkr: l.tkr, picked } })) result.logged += 1;
       }
+      const wl = watchlist(an, data, week).rows.slice(0, 25).map(({ features, ...x }) => x);
       await io.run('INSERT INTO pullback_squeeze_scans(week, payload, created_at) VALUES(?,?,?) ON CONFLICT(week) DO NOTHING',
-        [week, J({ market: s.mkt, candidates: s.cands.map(({ features, ...x }) => x), picks: s.picks.map((p) => p.tkr), universe: Object.keys(an).length, missing }), Date.now()]);
+        [week, J({ market: s.mkt, candidates: s.cands.map(({ features, ...x }) => x), picks: s.picks.map((p) => p.tkr), universe: Object.keys(an).length, missing, watchlist: wl }), Date.now()]);
       log.info('ps.scan', { week, candidates: s.cands.length, picks: s.picks.map((p) => p.tkr) });
     }
 
@@ -276,7 +277,15 @@ async function summaryLite() {
   const open = positions.filter((p) => p.status === 'open' || p.status === 'pending');
   const bt = backtest();
   const mkt = scan && scan.payload && scan.payload.market;
+  const RULE_LABELS = { trend: 'Uptrend (50d > 200d, close > 200d)', pullback: 'Pullback (20d < 50d)', squeeze: 'Squeeze (range < last week)', close: 'Strong close (top 20%)', regime: 'Market (QQQ > 50d)' };
+  const pay = (scan && scan.payload) || {};
   return {
+    week: scan ? scan.week : null,
+    ruleLabels: RULE_LABELS,
+    names: (pay.watchlist || []).slice(0, 15).map((r) => ({ tkr: r.tkr, buy: !!r.pass, passed: r.passed, close: r.close, tests: r.tests })),
+    picks: pay.picks || [],
+    openPositions: open.map((p) => ({ tkr: p.tkr, status: p.status, entry: p.payload.entry, stop: p.payload.stop, entryDate: p.payload.entryDate,
+      action: p.status === 'pending' ? 'BUY at next open' : 'HOLD, sell Friday close or at stop', qty: p.payload.entry ? Math.floor(m.RULES.positionUsd / p.payload.entry) : null })),
     id: 'pullback-squeeze', name: 'Pullback-Squeeze Weekly Long', href: '/pullback-squeeze', kind: 'Stocks · weekly long', status: 'watch-only',
     state: open.length ? 'IN TRADE' : mkt && mkt.q_above50 === false ? 'OFF' : 'WAITING',
     stateDetail: open.length ? open.map((p) => p.tkr).join(', ') : mkt ? 'QQQ ' + (mkt.q_above50 ? 'above' : 'below') + ' its 50-day (week ' + scan.week + ')' : 'First scan after the Friday close',

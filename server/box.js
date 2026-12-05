@@ -671,7 +671,34 @@ async function summaryLite() {
   const health = await publicBoxHealth();
   const bt = backtest.load();
   const g = live && live.gates;
+  // the trade the rules would place this Friday, from live quotes
+  let order = null;
+  if (live && live.strikes && Number.isFinite(live.spy) && Number.isFinite(live.vix)) {
+    // after this Friday's close (or on the weekend) the next trade is the following Friday
+    const et = math.etParts(nowDate());
+    let week = math.entryFriday(nowDate());
+    if (et.ymd > week || (et.ymd === week && et.minutes >= 16 * 60)) week = math.addDays(week, 7);
+    const expiry = math.expiryFor(week);
+    const { shortK, longK, width } = live.strikes;
+    const credit = math.modelCredit(live.spy, shortK, longK, live.vix).value;
+    const settings = await store.getSettings();
+    const n = math.lots(settings.account, settings.riskPct, width, credit);
+    order = {
+      week, expiry, spy: live.spy, vix: live.vix, creditModel: credit, lots: n, account: settings.account, riskPct: settings.riskPct,
+      maxLoss: (width - credit) * 100 * n, maxProfit: credit * 100 * n, breakeven: shortK - credit,
+      legs: [
+        { action: 'SELL', type: 'PUT', strike: shortK, expiry, qty: n, symbol: math.occSymbol('SPY', expiry, 'P', shortK) },
+        { action: 'BUY', type: 'PUT', strike: longK, expiry, qty: n, symbol: math.occSymbol('SPY', expiry, 'P', longK) },
+      ],
+      placeAt: `Friday ${week}, 3:25–4:00 PM ET (1:55–2:30 AM IST Saturday), only if every rule is ✓`,
+    };
+  }
   return {
+    rules: g ? g.rows.map((r) => ({ label: r.label, pass: !!r.pass, detail: r.detail })) : [],
+    order,
+    openPosition: open ? { week: open.week, ...open.payload, legs: [
+      { action: 'SOLD', type: 'PUT', strike: open.payload.shortK, symbol: math.occSymbol('SPY', open.payload.expiry, 'P', open.payload.shortK) },
+      { action: 'BOUGHT', type: 'PUT', strike: open.payload.longK, symbol: math.occSymbol('SPY', open.payload.expiry, 'P', open.payload.longK) }] } : null,
     id: 'contango-shield', name: 'Contango Shield', href: '/contango-shield', kind: 'SPY weekly put spread', status: 'paper',
     state: open ? 'IN TRADE' : g && g.all ? 'ON' : g ? 'OFF' : 'UNKNOWN',
     stateDetail: open ? `${open.payload.shortK}/${open.payload.longK} put spread, expires ${open.payload.expiry}`

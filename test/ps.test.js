@@ -100,6 +100,12 @@ test('paper cycle books after the Friday close, fills Monday, exits Friday, labe
   let dash = await ps.dashboard();
   assert.equal(dash.open[0].status, 'pending');
   assert.equal(dash.backtest.v2.trades > 1000, true);
+  const first = await ps.summaryLite();
+  assert.equal(first.week, '2026-12-04');
+  assert.equal(first.names[0].tkr, 'TEST');
+  assert.equal(first.names[0].buy, true);
+  assert.equal(first.names[0].tests.length, 5);
+  assert.ok(first.names[0].tests.every((t) => t.pass));
 
   // the worker was down all week: the next cycle fills Monday's open and exits at Friday's close in one go
   n = fridayIdx + 6; now = new Date('2026-12-12T03:00:00Z');
@@ -125,6 +131,7 @@ test('paper cycle books after the Friday close, fills Monday, exits Friday, labe
   assert.equal(lite.href, '/pullback-squeeze');
   assert.equal(lite.paper.closed, 1);
   assert.ok(lite.backtest.profitFactor > 1);
+  assert.equal(lite.week, '2026-12-11'); // the following week's scan is now the latest
 
   ml.setIoForTest(null);
   ps.setDepsForTest(null);
