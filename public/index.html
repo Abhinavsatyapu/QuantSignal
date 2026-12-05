@@ -28,6 +28,7 @@
         <a class="nav" href="/builder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 14l4-4 3 3 5-6"/></svg><span>Strategy Builder</span></a>
         <a class="nav" href="/weekly"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Weekly Plan</span></a>
         <a class="nav" href="/contango-shield"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 4v5"/></svg><span>Contango Shield</span></a>
+        <a class="nav" href="/pullback-squeeze"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9M15 6h5v5"/></svg><span>Pullback-Squeeze</span></a>
         <a class="nav" href="/lab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 15 9M14 4l6 6M6 14l4 4"/></svg><span>Labs</span></a>
         <p class="nav-group">Execution &amp; Risk</p>
         <button class="nav" data-view="paper"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg><span>Paper Trading</span></button>
@@ -42,6 +43,7 @@
         <div class="top-actions"><span id="engineChip" class="chip-status"><span class="dot"></span><b>ENGINE</b><em>…</em></span><span id="clock" class="mono"></span><button id="loadSample" class="ghost">Signal Stream</button><button id="renderTop">Auto-Trader</button></div>
       </header>
       <section id="dashboard" class="view active">
+        <section class="panel" id="strategyCards"><div class="panel-head"><div><p class="eyebrow">PAPER STRATEGIES · NO LIVE ORDERS</p><h2>Strategies</h2></div></div><div class="strat-grid" id="strategyCardList"><p class="market-note">Loading strategies…</p></div></section>
         <section class="panel">
           <div class="panel-head market-controls"><div><p class="eyebrow">LIVE US STOCK PERPETUALS · HYPERLIQUID HIP-3</p><h2>Stock perp prices</h2></div><div class="row"><label>Exchange <select id="exchange"><option value="hyperliquid-stocks" selected>Hyperliquid · US stock perps (HIP-3)</option></select></label><button id="refreshMarket">Refresh now</button></div></div>
           <p class="market-note">Mark prices in USD for builder-deployed (HIP-3) US stock and ETF perpetuals on Hyperliquid mainnet, e.g. <code>xyz:NVDA</code>. Stock perps are derivatives, not shares or official NYSE/Nasdaq quotes; they trade 24/7 and use internal oracle pricing while US markets are closed. These are market quotes, not trading signals.</p>
@@ -207,6 +209,7 @@
     </main>
   </div>
   <script src="/deriv-shared.js"></script><script src="/finance.js"></script><script src="/indicators.js"></script><script src="/app.js"></script><script src="/research.js"></script><script src="/tools.js"></script><script src="/webhook-live.js"></script><script src="/paper-engine.js"></script><script src="/paper.js"></script><script src="/autotrader.js"></script>
+<script src="/strategy-cards.js"></script>
 <script src="/auth-ui.js"></script>
 </body>
 </html>

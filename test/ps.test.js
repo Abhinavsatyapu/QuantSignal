@@ -120,6 +120,11 @@ test('paper cycle books after the Friday close, fills Monday, exits Friday, labe
   // the shadow model trained on the shipped backtest seed
   assert.ok(dash.ml.model && dash.ml.model.seedRows > 1000);
   assert.equal(dash.ml.mode, 'shadow');
+  const lite = await ps.summaryLite();
+  assert.equal(lite.name, 'Pullback-Squeeze Weekly Long');
+  assert.equal(lite.href, '/pullback-squeeze');
+  assert.equal(lite.paper.closed, 1);
+  assert.ok(lite.backtest.profitFactor > 1);
 
   ml.setIoForTest(null);
   ps.setDepsForTest(null);
@@ -134,6 +139,11 @@ test('nav, routes, worker and Docker include Pullback-Squeeze', () => {
   assert.match(fs.readFileSync(path.join(root, 'server/box-worker.js'), 'utf8'), /require\('\.\/ps'\)\.runCycle/);
   assert.match(fs.readFileSync(path.join(root, 'server/box-cron.js'), 'utf8'), /require\('\.\/ps'\)\.runCycle/);
   assert.match(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8'), /COPY data\/pullback/);
+  const overview = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.match(overview, /href="\/contango-shield"/);
+  assert.match(overview, /href="\/pullback-squeeze"/);
+  assert.match(overview, /strategy-cards\.js/);
+  assert.match(fs.readFileSync(path.join(root, 'server/ps.js'), 'utf8'), /\/strategies\/summary/);
   const sum = JSON.parse(fs.readFileSync(path.join(root, 'data/pullback/summary.json'), 'utf8'));
   assert.equal(sum.status, 'watch-only');
   assert.ok(sum.v2.profitFactor > sum.baseline.profitFactor);

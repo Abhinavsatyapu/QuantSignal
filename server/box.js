@@ -661,6 +661,27 @@ async function publicBoxHealth() {
   }
 }
 
+/** Cheap summary for the Overview card. */
+async function summaryLite() {
+  const store = await getStore();
+  const weeks = await store.listWeeks();
+  const open = weeks.find((w) => w.status === 'open') || null;
+  let live = null;
+  try { live = await liveBoard(); } catch { /* quotes unavailable */ }
+  const health = await publicBoxHealth();
+  const bt = backtest.load();
+  const g = live && live.gates;
+  return {
+    id: 'contango-shield', name: 'Contango Shield', href: '/contango-shield', kind: 'SPY weekly put spread', status: 'paper',
+    state: open ? 'IN TRADE' : g && g.all ? 'ON' : g ? 'OFF' : 'UNKNOWN',
+    stateDetail: open ? `${open.payload.shortK}/${open.payload.longK} put spread, expires ${open.payload.expiry}`
+      : g ? g.rows.map((r) => `${r.label}: ${r.state}`).join(' · ') : 'Waiting for quotes',
+    lastRunAt: health.lastHeartbeatAt || null, level: health.level, lastError: health.lastError || null,
+    paper: math.paperStats(weeks),
+    backtest: { winRate: bt.v2.winRate, profitFactor: bt.v2.profitFactor, maxDdPct: bt.v2.maxDdPct, trades: bt.v2.trades },
+  };
+}
+
 function router() {
   const r = express.Router();
   const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
@@ -679,6 +700,6 @@ function router() {
 }
 
 module.exports = {
-  router, catchUp, evaluateNow, runHeartbeat, dashboard, publicBoxHealth, saveSettings,
+  router, catchUp, evaluateNow, runHeartbeat, dashboard, publicBoxHealth, saveSettings, summaryLite,
   setDepsForTest, closeStore, getStore, SCHEDULER,
 };

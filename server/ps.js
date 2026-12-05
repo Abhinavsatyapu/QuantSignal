@@ -267,12 +267,36 @@ async function dashboard({ fresh = false } = {}) {
   };
 }
 
+/** Cheap summary for the Overview card: no market data download, only stored state. */
+async function summaryLite() {
+  const positions = await listPositions();
+  const [scan] = await listScans(1);
+  const lastRun = await getMeta('last_run');
+  const closed = positions.filter((p) => p.status === 'closed').map((p) => ({ tkr: p.tkr, ...p.payload }));
+  const open = positions.filter((p) => p.status === 'open' || p.status === 'pending');
+  const bt = backtest();
+  const mkt = scan && scan.payload && scan.payload.market;
+  return {
+    id: 'pullback-squeeze', name: 'Pullback-Squeeze Weekly Long', href: '/pullback-squeeze', kind: 'Stocks · weekly long', status: 'watch-only',
+    state: open.length ? 'IN TRADE' : mkt && mkt.q_above50 === false ? 'OFF' : 'WAITING',
+    stateDetail: open.length ? open.map((p) => p.tkr).join(', ') : mkt ? 'QQQ ' + (mkt.q_above50 ? 'above' : 'below') + ' its 50-day (week ' + scan.week + ')' : 'First scan after the Friday close',
+    lastRunAt: lastRun && lastRun.at, lastError: lastRun && lastRun.error || null,
+    paper: m.stats(closed),
+    backtest: { winRate: bt.v2.winRate, profitFactor: bt.v2.profitFactor, maxDdPct: bt.v2.maxDdPct, trades: bt.v2.trades },
+  };
+}
+
 function router() {
   const r = express.Router();
   const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => { log.error('ps.http', { path: req.path, error: e.message }); res.status(e.status || 500).json({ error: e.message }); });
   r.get('/pullback-squeeze', wrap(async (req, res) => res.json(await dashboard({ fresh: req.query.fresh === '1' }))));
+  r.get('/strategies/summary', wrap(async (req, res) => {
+    const out = await Promise.allSettled([require('./box').summaryLite(), summaryLite()]);
+    res.json({ strategies: out.map((o, i) => (o.status === 'fulfilled' ? o.value
+      : { id: i ? 'pullback-squeeze' : 'contango-shield', name: i ? 'Pullback-Squeeze Weekly Long' : 'Contango Shield', href: i ? '/pullback-squeeze' : '/contango-shield', state: 'ERROR', stateDetail: o.reason && o.reason.message })) });
+  }));
   r.post('/pullback-squeeze/run', wrap(async (req, res) => res.json(await runCycle({ owner: 'manual', force: true }))));
   return r;
 }
 
-module.exports = { router, runCycle, dashboard, setDepsForTest, lastCompletedWeek, scanWeek, analyse, STRATEGY, SQLITE };
+module.exports = { router, runCycle, dashboard, summaryLite, setDepsForTest, lastCompletedWeek, scanWeek, analyse, STRATEGY, SQLITE };
