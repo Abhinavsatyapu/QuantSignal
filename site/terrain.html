@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrain + Ignition</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/zone-book.css">
+<style>
+body{background:#0c1016}
+.engine{font:13px/1.45 "IBM Plex Mono",ui-monospace,Menlo,monospace}
+.rules{color:#c5d0dc;font:12.5px/1.55 "IBM Plex Sans",sans-serif;max-width:1150px}
+.tools{display:flex;flex-wrap:wrap;gap:14px;align-items:center;color:#9aa6b5;font-size:12px;margin:8px 0}
+.tools input{background:#10161e;border:1px solid #314056;border-radius:8px;padding:6px 8px;color:#e7edf5;font:inherit;width:90px;text-transform:uppercase}
+.tools button,.go{background:#18324f;border:1px solid #2f5a86;color:#cfe3ff;border-radius:8px;padding:6px 10px;font:inherit;cursor:pointer}
+.score{width:100%;border-collapse:collapse;font-size:12px;min-width:720px}
+.score th,.score td{padding:6px 8px;border-bottom:1px solid #243041;text-align:left;vertical-align:top}
+.score th{color:#8b97a8;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.pos{color:#3dce86}.neg{color:#ff8d96}.dim{color:#7d8a9b}.warn{color:#e6b15c}
+h2.sec{margin:20px 0 8px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:#9aa6b5}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.card2{border:1px solid #263345;border-radius:8px;padding:8px 10px;background:#0f151d;cursor:pointer;font-size:11.5px;line-height:1.5}
+.card2.disl{border-color:#b8434b}
+.card2 b{font-size:13px;color:#e7edf5}
+.tag{display:inline-block;border:1px solid #3a4a60;border-radius:10px;padding:0 7px;font-size:10px;margin-left:6px;letter-spacing:.04em}
+.t-AMPLIFIED{color:#ff9aa2;border-color:#b8434b}.t-PINNED{color:#7fd9c0;border-color:#2f7f6b}.t-OTHER{color:#a8b3c2}
+.v-SETUP{color:#3dce86;border-color:#2f7f6b}.v-TRAP{color:#ff8d96;border-color:#b8434b}.v-UNSUPPORTED{color:#e6b15c;border-color:#8a6a2b}.v-PINNED{color:#7fd9c0}.v-BOTH{color:#a8b3c2}.v-PENDING{color:#9ec0ff}
+.read{border:1px solid #2a3a50;background:#101924;border-radius:8px;padding:10px 12px;font:13px/1.55 "IBM Plex Sans",sans-serif;color:#dbe4ee}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.two>div{border:1px solid #263345;border-radius:8px;padding:8px 10px;font-size:12px}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 18px;font-size:12px;margin-top:8px}
+.tablewrap{overflow-x:auto}
+html.embed header.top{display:none}
+.gauge{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+.lean{border:1px solid #263345;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.55;background:#0f151d}
+.lean h3{margin:0 0 6px;font:600 11px "IBM Plex Mono",monospace;letter-spacing:.06em;color:#9aa6b5}
+.barw{height:8px;background:#1b2533;border-radius:4px;position:relative;margin:3px 0 8px}.barw i{position:absolute;top:0;bottom:0;border-radius:4px}
+.side{font-size:12px;line-height:1.6}.side ul{margin:4px 0 0 16px;padding:0}
+@media(max-width:900px){.gauge{grid-template-columns:1fr}}
+svg text{font-family:"IBM Plex Mono",monospace}
+@media(max-width:700px){.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body class="engine">
+<header class="top">
+  <div class="brand"><h1>Terrain + Ignition — dealer map &amp; first-hour pushes</h1><small>Live · read only · paper · no orders</small></div>
+  <div class="meta"><a class="back" href="/">Portal</a><a class="back" href="/zone">Gex</a><a class="back" href="/0dte">0DTE</a><a class="back" href="/logout">Sign out</a></div>
+</header>
+<main id="app"><p class="skeleton">Loading the terrain…</p></main>
+<script>
+"use strict";
+const QS = new URLSearchParams(location.search), VIEW = QS.get("view") || "all", EMBED = QS.get("embed") === "1";
+let focus = QS.get("symbol") || "", timer = null, lastOk = 0;
+if (EMBED) document.documentElement.classList.add("embed");
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n2 = v => v == null || !Number.isFinite(+v) ? "—" : (+v).toFixed(2);
+const pct = v => v == null || !Number.isFinite(+v) ? "—" : (v > 0 ? "+" : "") + (+v).toFixed(2) + "%";
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const big = v => { if (v == null || !Number.isFinite(+v)) return "—"; const a = Math.abs(v), s = v < 0 ? "−" : ""; return s + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(0) + "k" : a.toFixed(0)); };
+const hm = m => m == null ? "—" : String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const stamp = iso => { if (!iso) return "—"; const d = new Date(iso); return d.toLocaleString("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", month: "short", day: "numeric", hour12: false }) + " ET · " + d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }) + " IST"; };
+const feat = f => f ? `${f.kind === "VALLEY" ? "valley" : "crest"} ${f.lo === f.hi ? f.lo : f.lo + "–" + f.hi} (${pct(f.dist)})` : "open air (nothing within 15%)";
+
+function chart(f) {
+  const rows = f.rows || []; if (rows.length < 3) return '<p class="dim">Not enough strikes.</p>';
+  const W = 900, H = 330, L = 40, R = 10, top = 30, mid = 215, fh = 60;
+  const xs = rows.map(r => r.K), x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const X = k => L + (k - x0) / (x1 - x0 || 1) * (W - L - R);
+  const max = Math.max(...rows.map(r => Math.abs(r.net)), 1);
+  // Upside-down profile: valleys (dealer long, +) hang below the axis line at `mid`, crests rise above it.
+  const Y = v => mid - 20 - (-v / max) * 130 * 0.5 - 0;
+  const axis = mid - 20;
+  const pts = rows.map(r => `${X(r.K).toFixed(1)},${(axis + r.net / max * 65).toFixed(1)}`).join(" ");
+  let shapes = "";
+  for (const r of rows) { const x = X(r.K), y = axis + r.net / max * 65; shapes += `<line x1="${x}" y1="${axis}" x2="${x}" y2="${y}" stroke="${r.net >= 0 ? "#2f7f6b" : "#b8434b"}" stroke-width="5" opacity=".55"/>`; }
+  const fl = f.flowK || [], fmax = Math.max(...fl.map(r => Math.abs(r.g)), 1);
+  let bars = ""; for (const r of fl) { if (!(r.K >= x0 && r.K <= x1)) continue; const h = r.g / fmax * (fh / 2); bars += `<rect x="${X(r.K) - 2.5}" y="${h > 0 ? mid + 40 - h : mid + 40}" width="5" height="${Math.abs(h)}" fill="${h > 0 ? "#4a7fe0" : "#2f7f6b"}"/>`; }
+  const sx = X(f.spot), flip = f.read.flip;
+  const ticks = rows.filter((r, i) => i % Math.ceil(rows.length / 12) === 0).map(r => `<text x="${X(r.K)}" y="${mid + 85}" fill="#8b97a8" font-size="10" text-anchor="middle">${r.K}</text><text x="${X(r.K)}" y="${mid + 97}" fill="#5f6b7b" font-size="9" text-anchor="middle">${pct((r.K / f.spot - 1) * 100)}</text>`).join("");
+  // Label only the 3 largest valleys and 3 largest crests, staggered so labels do not collide; shade every feature band.
+  const fts = f.read.features || [];
+  const biggest = k => fts.filter(ft => ft.kind === k).sort((a, b) => Math.abs(b.size) - Math.abs(a.size)).slice(0, 3).sort((a, b) => a.peak - b.peak);
+  const bands = fts.map(ft => `<rect x="${X(ft.lo) - 3}" y="${top - 6}" width="${Math.max(6, X(ft.hi) - X(ft.lo) + 6)}" height="${mid + 20 - top}" fill="${ft.kind === "VALLEY" ? "#2f7f6b" : "#b8434b"}" opacity=".10"/>`).join("");
+  const labels = [...biggest("CREST").map((ft, i) => `<text x="${X(ft.peak)}" y="${top + 6 + i * 13}" fill="#ff9aa2" font-size="10" text-anchor="middle">CREST ${ft.peak} · ${big(Math.abs(ft.size))}</text>`),
+    ...biggest("VALLEY").map((ft, i) => `<text x="${X(ft.peak)}" y="${top + 6 + (3 + i) * 13}" fill="#7fd9c0" font-size="10" text-anchor="middle">VALLEY ${ft.lo === ft.hi ? ft.lo : ft.lo + "–" + ft.hi} · ${big(ft.size)}</text>`)].join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Dealer gamma by strike for ${esc(f.symbol)}">
+    ${bands}<line x1="${L}" x2="${W - R}" y1="${axis}" y2="${axis}" stroke="#3a4a60"/>${shapes}
+    <polyline points="${pts}" fill="none" stroke="#d6dde6" stroke-width="1.5"/>
+    ${flip ? `<line x1="${X(flip)}" x2="${X(flip)}" y1="${top}" y2="${mid + 20}" stroke="#9aa6b5" stroke-dasharray="4 4"/><text x="${X(flip) + 4}" y="${mid + 16}" fill="#9aa6b5" font-size="10">flip ${n2(flip)}</text>` : ""}
+    <line x1="${sx}" x2="${sx}" y1="${top - 10}" y2="${mid + 20}" stroke="#e6a23c" stroke-width="2"/><text x="${sx}" y="${top - 14}" fill="#e6a23c" font-size="11" text-anchor="middle">${n2(f.spot)} · ${esc(f.read.loc)} · score ${n2(f.read.score)}</text>
+    ${labels}<line x1="${L}" x2="${W - R}" y1="${mid + 40}" y2="${mid + 40}" stroke="#243041"/>${bars}
+    <text x="${L}" y="${mid + 30}" fill="#7d8a9b" font-size="9">customer Γ since 09:30 · blue = bought (crest building) · teal = sold (floor forming)</text>${ticks}</svg>`;
+}
+
+// BELOW / ABOVE: what a failure falls to and what a push meets, with the strikes that matter on each side.
+function sides(f) {
+  const rows = f.rows || [], S = f.spot, r = f.read;
+  const fmtK = x => `${x.K} <span class="${x.net > 0 ? "pos" : "neg"}">${big(x.net)}</span> (${pct((x.K / S - 1) * 100)})`;
+  const below = rows.filter(x => x.K < S).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 4).sort((a, b) => b.K - a.K);
+  const above = rows.filter(x => x.K > S).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 4).sort((a, b) => a.K - b.K);
+  const steps = (r.features || []).filter(ft => ft.kind === "CREST" && ft.lo > S && (!r.above || r.above.kind !== "VALLEY" || ft.lo < r.above.lo));
+  const deep = rows.slice().sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 6);
+  const gBelow = rows.filter(x => x.K < S).reduce((s, x) => s + x.net, 0), gAbove = rows.filter(x => x.K > S).reduce((s, x) => s + x.net, 0);
+  return `<div class="two side">
+    <div><b>BELOW</b> · a failure falls to ${esc(feat(r.below ? { ...r.below, dist: r.belowDist } : null))} · put wall ${n2(r.putWall)}
+      <br>dealer γ below spot <b class="${cls(gBelow)}">${big(gBelow)}</b> ${gBelow > 0 ? "(long: dips get bought)" : gBelow < 0 ? "(short: a drop can speed up)" : ""}
+      <br>biggest strikes below: ${below.map(fmtK).join(" · ") || "none"}</div>
+    <div><b>ABOVE</b> · a push meets ${esc(feat(r.above ? { ...r.above, dist: r.aboveDist } : null))} · steps ${steps.length ? steps.map(x => x.lo === x.hi ? x.lo : x.lo + "–" + x.hi).join(", ") : "none"} · call wall ${n2(r.callWall)}
+      <br>dealer γ above spot <b class="${cls(gAbove)}">${big(gAbove)}</b> ${gAbove > 0 ? "(long: rips get sold)" : gAbove < 0 ? "(short: a rally can speed up)" : ""}
+      <br>biggest strikes above: ${above.map(fmtK).join(" · ") || "none"}</div></div>
+  <div class="kv"><span>terrain <span class="tag t-${r.terrain}">${esc(r.terrain)}</span></span><span>score (±3%) <b>${n2(r.score)}</b></span><span>flip <b>${n2(r.flip)}</b></span><span>call / put wall <b>${n2(r.callWall)} / ${n2(r.putWall)}</b></span><span>book ±15% <b>${big(rows.reduce((s, x) => s + Math.abs(x.net), 0))}</b></span>
+    <span style="grid-column:1/-1">deepest strikes ${deep.map(fmtK).join(" · ")}</span></div>`;
+}
+// Right-side Flow Lean: customer delta / gamma since 09:30, contract lean, and the tape over the last 16 minutes.
+function lean(f) {
+  const fl = f.flow, t = f.tape, S = f.spot;
+  const bar = (v, max, col) => { const w = max > 0 ? Math.min(50, Math.abs(v) / max * 50) : 0; return `<div class="barw"><i style="left:${v < 0 ? 50 - w : 50}%;width:${w}%;background:${col}"></i><i style="left:50%;width:1px;background:#5f6b7b"></i></div>`; };
+  if (!fl) return `<div class="lean"><h3>3 · FLOW LEAN ${esc(f.symbol)}</h3><span class="dim">No 09:30 baseline yet this session; customer flow starts at the first poll after the open.</span>${tapeHtml(t)}</div>`;
+  const dSh = fl.custDelta / S, gSh = fl.custGamma / S, m = Math.max(Math.abs(dSh), Math.abs(gSh) * 10, 1);
+  const lean = fl.callsNet - fl.putsNet;
+  return `<div class="lean"><h3>3 · FLOW LEAN ${esc(f.symbol)} since ${hm(fl.since)}</h3>
+    customer Δ <b class="${cls(dSh)}" style="float:right">${big(dSh)} sh</b>${bar(dSh, m, dSh >= 0 ? "#3dce86" : "#e2454f")}
+    customer Γ <b class="${cls(gSh)}" style="float:right">${big(gSh)} sh/1%</b>${bar(gSh * 10, m, "#4a7fe0")}
+    <span class="dim">${gSh > 0 ? "crests building (customers bought gamma)" : gSh < 0 ? "floors forming (customers sold gamma)" : "no net gamma traded"}</span><br>
+    contract lean <b class="${cls(lean)}">${big(lean)}</b> <span class="dim">(calls net ${big(fl.callsNet)}, puts net ${big(fl.putsNet)}; ${big(fl.near).replace("+", "")} contracts traded within ±2% of spot)</span><br>
+    <b class="${dSh > 0 ? "pos" : "warn"}">${dSh > 0 ? "FLOW-SUPPORTED" : "NOT FLOW-SUPPORTED"}</b> <span class="dim">= customer Δ ${dSh > 0 ? ">" : "≤"} 0 (the measured leg); lean is shown for reference. Side is inferred from the strike's mid change between polls.</span>
+    ${tapeHtml(t)}</div>`;
+}
+function tapeHtml(t) {
+  if (!t) return '<p class="dim">Tape: 1-minute bars load once this name is scanned or opened.</p>';
+  return `<h3 style="margin-top:10px">BOOK &amp; TAPE, LAST 16 MIN (to ${hm(t.to)})</h3>
+    tape (lifts − hits) <b class="${cls(t.sig16)}">${big(t.sig16)}</b> · ${n2(t.x16)}× the session's typical 16 min<br>
+    since 09:30 <b class="${cls(t.sigDay)}">${big(t.sigDay)}</b> of ${big(t.vol).replace("+", "")} traded<br>
+    <span class="dim">Resting book (posted − pulled) and bid refill need a Level-2 feed, which is not connected.</span>`;
+}
+function render(d) {
+  const f = d.focus, board = d.board || [], ign = d.ignitions || [];
+  const disl = board.filter(b => b.dislocated);
+  const fresh = d.lastCycle ? Math.round((Date.now() - Date.parse(d.lastCycle)) / 60000) : null;
+  $("#app").innerHTML = `
+  <details><summary class="dim">Rules (read before acting)</summary><p class="rules">${esc(d.rules)}</p></details>
+  <div class="tools">
+    <span>session <b>${esc(d.day || "—")}</b></span><span>last cycle <b>${esc(stamp(d.lastCycle))}</b>${fresh != null && fresh > 6 && d.clock && d.clock.regular ? ' <span class="warn">(stale ' + fresh + ' min)</span>' : ""}</span>
+    <span>market <b>${d.clock && d.clock.regular ? "open" : d.clock && d.clock.extended ? "extended" : "closed"}</b></span>
+    <label>focus <input id="sym" value="${esc(f ? f.symbol : focus)}"></label><button id="go">go</button>
+    <span class="dim">page and server both update every 60 s</span>
+  </div>
+  ${d.error ? `<div class="banner">${esc(d.error)}</div>` : ""}
+  ${!board.length ? '<div class="banner">No option books yet this session. Books fill as the chain monitor polls (every 5 min 09:25–10:40 ET, then every 15 min).</div>' : ""}
+
+  <h2 class="sec">1 · Landed today — book vs the prior close · ${disl.length} dislocated (|gap| ≥ 3%) · ${board.length} names with a book</h2>
+  <div class="cards">${board.map(b => `<div class="card2 ${b.dislocated ? "disl" : ""}" data-s="${esc(b.symbol)}">
+    <b>${esc(b.symbol)}</b><span class="tag t-${b.terrain}">${b.terrain}</span>${b.thin ? '<span class="tag">thin</span>' : ""}<br>
+    gap <span class="${cls(b.gap)}">${pct(b.gap)}</span> · ${esc(b.loc.toLowerCase())} · spot ${n2(b.spot)}<br>
+    above: ${esc(feat(b.above))}<br>below: ${esc(feat(b.below))}<br>
+    <span class="dim">score ${n2(b.score)} · flip ${n2(b.flip)} · book ${big(b.book)}${b.rewrite ? " · " + esc(b.rewrite) : ""}</span></div>`).join("")}</div>
+
+  ${f ? `<h2 class="sec">2 · ${VIEW === "gai" ? "Terrain gauge" : "Map"} — ${esc(f.symbol)} dealer book now (${esc(stamp(f.at))}, ${esc(f.source || "chain")})</h2>
+  <div class="read"><b>READ.</b> ${esc(f.symbol)} is ${esc(f.read.loc.toLowerCase())} at ${n2(f.spot)}${f.read.flip ? (f.spot >= f.read.flip ? ", above" : ", below") + " the flip " + n2(f.read.flip) : ""}. Terrain <b>${esc(f.read.terrain)}</b> — ${f.read.terrain === "AMPLIFIED" ? "dealer hedging adds to moves here" : f.read.terrain === "PINNED" ? "dealer hedging leans against moves here" : "no strong dealer lean"}. Next above: ${esc(feat(f.read.above ? { ...f.read.above, dist: f.read.aboveDist } : null))}. Next below: ${esc(feat(f.read.below ? { ...f.read.below, dist: f.read.belowDist } : null))}.${f.rewrite ? " Overnight file: <b>" + esc(f.rewrite.verdict) + "</b>." : ""}</div>
+  <div class="gauge"><div>
+  <div class="tablewrap">${chart(f)}</div>
+  ${sides(f)}
+  </div>${lean(f)}</div>` : ""}
+
+  ${VIEW !== "gai" && f ? `
+  <h2 class="sec">3 · Rewrite — prior close book vs this morning's book (new open interest)</h2>
+  ${f.rewrite ? `<div class="tablewrap"><table class="score"><thead><tr><th>Strike</th><th>Close ${esc(f.rewrite.closeDay)}</th><th>This morning</th></tr></thead><tbody>
+    ${(f.rewrite.strikes || []).map(s => `<tr><td>${s.K}</td><td>${big(s.close)}</td><td class="${cls(s.morning)}">${big(s.morning)}</td></tr>`).join("") || '<tr><td colspan="3">No valley strikes within 5% at the close.</td></tr>'}
+    <tr><td>verdict</td><td colspan="2"><span class="tag">${esc(f.rewrite.verdict)}</span> ${f.rewrite.ratio != null ? "· morning / close = " + n2(f.rewrite.ratio) : ""} · close score ${n2(f.rewrite.closeScore)} · close flip ${n2(f.rewrite.closeFlip)}</td></tr></tbody></table></div>` : '<p class="dim">Needs a close book from the previous session (polled 15:30–16:15 ET) and a book from this morning.</p>'}
+
+  <h2 class="sec">4 · Pre-market — 15-minute blocks (04:00–09:29 ET)</h2>
+  ${f.pre && f.pre.length ? `<div class="tablewrap"><table class="score"><thead><tr><th>Block</th><th>Low</th><th>High</th><th>Last</th><th>Vol</th><th>vs flip</th></tr></thead><tbody>
+    ${f.pre.map(b => `<tr><td>${hm(b.mins)}</td><td>${n2(b.low)}</td><td>${n2(b.high)}</td><td>${n2(b.last)}</td><td>${big(b.vol)}</td><td>${f.read.flip ? (b.last >= f.read.flip ? "above flip" : "below flip") : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="dim">${esc(f.premarketNote || "No pre-market prints in the feed for this name today.")}</p>`}
+
+  <h2 class="sec">5 · Vol — is the fear still in the front (ATM IV by expiry, last poll each session)</h2>
+  ${f.iv && f.iv.length ? `<div class="tablewrap"><table class="score"><thead><tr><th>Session</th><th>≤7 d</th><th>8–30 d</th><th>&gt;30 d</th><th>Term (front/back)</th></tr></thead><tbody>
+    ${f.iv.slice().reverse().map(r => `<tr><td>${esc(r.day)}</td><td>${n2(r.front)}</td><td>${n2(r.mid)}</td><td>${n2(r.back)}</td><td class="${r.term > 1.1 ? "neg" : ""}">${n2(r.term)}</td></tr>`).join("")}</tbody></table></div><p class="dim">Term &gt; 1 = front priced above back (inverted, fear in the front).</p>` : '<p class="dim">IV history starts with this page; one row per session.</p>'}` : ""}
+
+  ${VIEW !== "map" && ign.some(r => r.decision) ? `<h2 class="sec">4 · Verdicts now — latched at the decision bar</h2>
+  <div class="cards">${ign.filter(r => r.decision).map(r => `<div class="card2" data-s="${esc(r.symbol)}"><b>${esc(r.symbol)}</b><span class="tag v-${r.verdict}">${esc(r.verdict)}</span><span class="tag">${esc(r.state)} ${hm(r.decision.mins)}</span><br>
+    <span class="tag t-${r.terrainAtPush ? r.terrainAtPush.terrain : "OTHER"}">${esc(r.terrainAtPush ? r.terrainAtPush.terrain : "—")}</span> cust Δ <span class="${cls(r.flow && r.flow.custDelta)}">$${big(r.flow && r.flow.custDelta)}</span><br>
+    push ${hm(r.push.mins)} ${pct(r.push.pct)} · decision ${n2(r.decision.px)} at ${hm(r.decision.mins)}<br>
+    since decision <span class="${cls(r.forward && r.forward.since)}">${r.forward ? pct(r.forward.since) : "—"}</span> · ext <span class="pos">${r.forward ? pct(r.forward.ext) : "—"}</span> · MAE <span class="neg">${r.forward ? pct(r.forward.mae) : "—"}</span>${r.forward && r.forward.final ? " · final" : ""}</div>`).join("")}</div>` : ""}
+  ${VIEW !== "map" ? `<h2 class="sec">6 · Ignitions today — every +1.5% push from the open by 10:30 ET · ${ign.length} so far</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Sym</th><th>Gap</th><th>Push</th><th>Size</th><th>VWAP</th><th>Vol pace</th><th>vs SPY</th><th>Terrain at push</th><th>Above</th><th>Cust Δ</th><th>Cust Γ ↑</th><th>State</th><th>Verdict</th><th>Since</th><th>MAE</th><th>Ext</th></tr></thead><tbody>
+    ${ign.length ? ign.map(r => `<tr><td><button class="go" data-s="${esc(r.symbol)}">${esc(r.symbol)}</button></td><td class="${cls(r.gap)}">${pct(r.gap)}</td><td>${hm(r.push.mins)}</td><td class="pos">${pct(r.push.pct)}</td><td>${r.push.aboveVwap == null ? "—" : r.push.aboveVwap ? "above" : '<span class="neg">below</span>'}</td><td>${r.push.pace == null ? "—" : n2(r.push.pace) + "×"}</td><td class="${cls(r.push.rel)}">${r.push.rel == null ? "—" : (r.push.rel > 0 ? "+" : "") + n2(r.push.rel) + " pp"}</td><td>${r.terrainAtPush ? `<span class="tag t-${r.terrainAtPush.terrain}">${r.terrainAtPush.terrain}</span> ${esc((r.terrainAtPush.loc || "").toLowerCase())}` : "—"}</td><td>${r.above ? esc(feat(r.above)) : "—"}</td><td class="${cls(r.flow && r.flow.custDelta)}">${r.flow ? "$" + big(r.flow.custDelta) : "—"}</td><td class="${cls(r.flow && r.flow.custGammaAbove)}">${r.flow ? big(r.flow.custGammaAbove) : "—"}</td><td>${esc(r.state || "PENDING")}${r.decision ? " " + hm(r.decision.mins) : ""}</td><td><span class="tag v-${r.verdict}">${esc(r.verdict)}</span></td><td class="${cls(r.forward && r.forward.since)}">${r.forward ? pct(r.forward.since) : "—"}</td><td class="neg">${r.forward ? pct(r.forward.mae) : "—"}</td><td class="pos">${r.forward ? pct(r.forward.ext) : "—"}</td></tr>`).join("") : `<tr><td colspan="16">${d.clock && d.clock.trading && d.clock.mins < 570 ? "Session not open yet. Pushes are scanned 09:31–10:30 ET." : "No +1.5% push from the open by 10:30 ET logged this session."}</td></tr>`}
+  </tbody></table></div>
+  <p class="dim">Decision = 30 min after the push. Since / MAE / Ext run from the decision price to 15:55. Live until the close, then final.</p>
+
+  <h2 class="sec">7 · Forward count — every resolved ignition, all sessions${d.logSpan ? " · " + esc(d.logSpan[0]) + " → " + esc(d.logSpan[1]) : ""} · ${d.logged} rows</h2>
+  <div class="tablewrap"><table class="score"><thead><tr><th>Verdict</th><th>n</th><th>Dates</th><th>Close med</th><th>Up</th><th>MAE med</th><th>Ext med</th><th>Bar (n ≥ 25, close &gt; +0.75%, up ≥ 60%)</th></tr></thead><tbody>
+    ${(d.forward || []).length ? d.forward.map(r => `<tr><td><span class="tag v-${r.verdict}">${esc(r.verdict)}</span></td><td>${r.n}</td><td>${r.dates}</td><td class="${cls(r.closeMed)}">${pct(r.closeMed)}</td><td>${n2(r.up)}%</td><td class="neg">${pct(r.maeMed)}</td><td class="pos">${pct(r.extMed)}</td><td>${r.rule ? '<b class="pos">MET</b>' : `not yet (${r.n}/25)`}</td></tr>`).join("") : '<tr><td colspan="8">Nothing resolved yet. The first rows land at 15:55 ET on the first session with an ignition. No backtest figures are copied in.</td></tr>'}
+  </tbody></table></div>` : ""}
+  ${(d.errors || []).length ? `<details><summary class="dim">feed notes (${d.errors.length})</summary><p class="dim">${d.errors.map(esc).join("<br>")}</p></details>` : ""}`;
+  document.querySelectorAll("[data-s]").forEach(el => el.onclick = () => { focus = el.dataset.s; load(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+  $("#go").onclick = () => { focus = $("#sym").value.trim().toUpperCase(); load(); };
+  $("#sym").onkeydown = e => { if (e.key === "Enter") $("#go").click(); };
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/terrain" + (focus ? "?symbol=" + encodeURIComponent(focus) : ""), { headers: { accept: "application/json" } });
+    if (r.status === 401) return location.assign("/");
+    const d = await r.json(); lastOk = Date.now();
+    if (focus) { QS.set("symbol", focus); history.replaceState(null, "", location.pathname + "?" + QS.toString()); }
+    render(d);
+  } catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)} — showing the last good read.</div>`); }
+}
+load();
+timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastOk > 60000) load(); });
+</script>
+</body>
+</html>
