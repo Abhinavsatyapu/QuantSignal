@@ -12,7 +12,7 @@
 //   GRIDS_URL, GRIDS_PORTAL_KEY — link the grids bot. The panels load on open.
 //   OMS_BROKER=sim — force the built-in paper broker even when Alpaca keys are set
 //   UPSTREAM — ChatGPT data service for routes this server does not answer itself
-const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), flow = require("./flow"), tree = require("./tree"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), fs = require("fs"), path = require("path"), crypto = require("crypto");
+const http = require("http"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), flow = require("./flow"), tree = require("./tree"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), strategies = require("./strategies"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
@@ -338,6 +338,11 @@ http.createServer((req, res) => {
   }
   if (!valid(cookie(req).qs)) {
     if (url.pathname.startsWith("/api/")) { res.writeHead(401, { ...sec, "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: "Sign in required" })); } res.writeHead(200, { ...sec, "Content-Type": "text/html; charset=utf-8" }); return res.end(login()); }
+  if (url.pathname.startsWith("/api/contango-shield") || url.pathname.startsWith("/api/box") || url.pathname.startsWith("/api/pullback-squeeze") || url.pathname === "/api/strategies/summary") {
+    return strategies.handle(req, res, url).then(done => { if (!done) { res.writeHead(404); res.end(); } })
+      .catch(e => { res.writeHead(500, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: e.message })); });
+  }
+  if (url.pathname === "/box") { res.writeHead(302, { ...sec, Location: "/contango-shield" }); return res.end(); }
   if (url.pathname.startsWith("/api/oms/")) return oms.handle(req, res, url);
   if (url.pathname === "/api/zone") { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify(zone.snapshot())); }
   if (url.pathname === "/api/flow") {
@@ -390,7 +395,7 @@ http.createServer((req, res) => {
   if (!fs.existsSync(file)) file = path.join(SITE, "index.html");           // single-page-app routes like /paper
   res.writeHead(200, { ...sec, "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
-}).listen(PORT, "0.0.0.0", () => { setTimeout(upstreamCheck, 5000); console.log("QuantSignal on :" + PORT); if (process.env.PORTAL !== "off") portal.start(m => console.log(new Date().toISOString(), m)); if (process.env.ZONE !== "off") zone.start(m => console.log(new Date().toISOString(), m)); if (process.env.BOOKS !== "off") { dte.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("dte start failed: " + e.message)); books.start(m => console.log(new Date().toISOString(), m)); } oms.start().catch(e => console.log("oms start failed: " + e.message));
+}).listen(PORT, "0.0.0.0", () => { setTimeout(upstreamCheck, 5000); console.log("QuantSignal on :" + PORT); if (process.env.PORTAL !== "off") portal.start(m => console.log(new Date().toISOString(), m)); if (process.env.ZONE !== "off") zone.start(m => console.log(new Date().toISOString(), m)); if (process.env.BOOKS !== "off") { dte.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("dte start failed: " + e.message)); books.start(m => console.log(new Date().toISOString(), m)); } oms.start().catch(e => console.log("oms start failed: " + e.message)); if (process.env.STRATEGIES !== "off") strategies.start();
   if (process.env.BOOKS !== "off") { terrain.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("terrain start failed: " + e.message)); require("./zone").setChainHook(c => terrain.observe(c)); flow.start(m => console.log(new Date().toISOString(), m)); tree.start(m => console.log(new Date().toISOString(), m)).catch(e => console.log("tree start failed: " + e.message)); }
   keepAwake(); });
 
