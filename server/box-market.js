@@ -207,12 +207,12 @@ async function loadCredit({ spy, vix, shortK, longK, expiry }) {
 }
 
 let liveCache = { at: 0, data: null, inflight: null };
-let smaDay = { day: '', sma200: null, spyDate: null };
+let smaDay = { day: '', sma200: null, sma100: null, spyDate: null };
 let yahooBackoffUntil = 0;
 
 function resetLiveCache() {
   liveCache = { at: 0, data: null, inflight: null };
-  smaDay = { day: '', sma200: null, spyDate: null };
+  smaDay = { day: '', sma200: null, sma100: null, spyDate: null };
   yahooBackoffUntil = 0;
 }
 
@@ -247,10 +247,10 @@ async function loadLiveQuotes(now = new Date()) {
 
 async function buildLiveQuotes(now) {
   const et = math.etParts(now);
-  if (smaDay.day !== et.ymd || !(smaDay.sma200 > 0)) {
+  if (smaDay.day !== et.ymd || !(smaDay.sma100 > 0)) {
     try {
       const snap = await loadSnapshot(now);
-      smaDay = { day: et.ymd, sma200: snap.sma200, spyDate: snap.spyDate, vix: snap.vix, vix3m: snap.vix3m };
+      smaDay = { day: et.ymd, sma200: snap.sma200, sma100: snap.sma100, spyDate: snap.spyDate, vix: snap.vix, vix3m: snap.vix3m };
     } catch (e) { log.warn('box.live_sma_failed', { error: e.message }); }
   }
   let spy = null, spySource = null, stale = false;
@@ -274,7 +274,7 @@ async function buildLiveQuotes(now) {
     } catch { /* daily index levels remain; they may be delayed */ }
   } else stale = true;
   return {
-    spy, spySource, vix, vix3m, sma200: smaDay.sma200, smaDate: smaDay.spyDate,
+    spy, spySource, vix, vix3m, sma200: smaDay.sma200, sma100: smaDay.sma100, smaDate: smaDay.spyDate,
     stale: stale || Date.now() < yahooBackoffUntil, yahooBackoff: Date.now() < yahooBackoffUntil,
     asOf: new Date().toISOString(),
   };

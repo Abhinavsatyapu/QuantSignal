@@ -60,7 +60,7 @@
       { k: 'Last error', v: hb.error ? 'see below' : 'none', c: hb.error ? 'neg' : 'pos', d: hb.error || '' },
     ]);
     const sch = data.scheduler || {};
-    $('hbSched').textContent = [sch.heartbeat, sch.evaluation, sch.settlement].filter(Boolean).join(' ');
+    $('hbSched').textContent = [sch.heartbeat, sch.evaluation, sch.earlyExit, sch.settlement, sch.ml].filter(Boolean).join(' ');
 
     const g = data.gates;
     $('gates').innerHTML = '<thead><tr><th>Gate</th><th>Reading</th><th>State</th></tr></thead><tbody>' +
@@ -118,7 +118,7 @@
       (weeks.length ? weeks.map((w) => {
         const pld = w.payload || {};
         const pnl = pld.settle ? pld.settle.pnl : null;
-        const structure = pld.shortK ? `${pld.shortK}/${pld.longK} × ${pld.lots || 0}` : '—';
+        const structure = pld.shortK ? `${pld.shortK}/${pld.longK} × ${pld.lots || 0}${pld.settle && pld.settle.early ? ' · early exit' : ''}` : '—';
         return `<tr><td class="mono">${esc(w.week)}</td><td>${esc(w.status)}</td><td class="mono">${esc(structure)}</td><td>${esc(pld.creditSource || '—')} ${pld.credit != null ? esc(num(pld.credit)) : ''}</td><td class="num ${cls(pnl)}">${pnl == null ? '—' : esc(usd(pnl))}</td><td class="num ${cls(cum[w.week])}">${esc(usd(cum[w.week] || 0))}</td><td>${esc(w.reason || pld.reason || '')}</td></tr>`;
       }).join('') : '<tr><td colspan="7" class="muted">No paper decisions yet.</td></tr>') + '</tbody>';
 
@@ -127,12 +127,35 @@
       { k: 'Trades', v: String(bt.trades || '—'), d: (bt.first || '') + ' – ' + (bt.last || '') },
       { k: 'Win rate', v: pct((bt.winRate || 0) * 100, 1) },
       { k: 'Profit factor', v: bt.profitFactor != null ? num(bt.profitFactor, 2) : '—' },
-      { k: 'Max DD', v: pct(bt.maxDdPct, 1), c: 'neg', d: 'published daily path' },
+      { k: 'Max DD', v: pct(bt.maxDdPct, 1), c: 'neg', d: 'weekly closes, 2% risk' },
       { k: 'Avg win', v: pct(bt.avgWinPct, 2), c: 'pos' },
       { k: 'Avg loss', v: pct(bt.avgLossPct, 2), c: 'neg' },
     ]);
     drawEquity(bt.curve || []);
     $('btNote').textContent = bt.curveNote || '';
+    const row = (b, extra) => b ? `<tr><td>${esc(b.label)}${extra || ''}</td><td class="num">${esc(b.trades)}</td><td class="num">${esc(pct((b.winRate || 0) * 100, 1))}</td><td class="num">${esc(num(b.profitFactor, 2))}</td><td class="num neg">${esc(pct(b.maxDdPct, 1))}</td><td class="num neg">${esc(pct(b.worstWeekPct, 2))}</td><td class="num">${esc(pct(b.cagrPct, 2))}</td><td class="num">${b.test ? esc(num(b.test.pf, 2)) + ' / ' + esc(pct(b.test['dd%'], 1)) : '—'}</td></tr>` : '';
+    $('btCompare').innerHTML = '<thead><tr><th>Version</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Profit factor</th><th class="num">Max DD</th><th class="num">Worst week</th><th class="num">Per year</th><th class="num">2018–26 PF / DD (unseen)</th></tr></thead><tbody>' +
+      row(bt.v2, ' · <span class="gate on">ACTIVE</span>') + row(bt.v2Skew) + row(bt.v1) +
+      (bt.grokReported ? `<tr><td>Earlier report (no costs)</td><td class="num">${esc(bt.grokReported.trades)}</td><td class="num">${esc(pct(bt.grokReported.winRate * 100, 1))}</td><td class="num">${esc(num(bt.grokReported.profitFactor, 2))}</td><td class="num neg">${esc(pct(bt.grokReported.maxDdPct, 1))}</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>` : '') + '</tbody>';
+    $('btMethod').textContent = bt.method || '';
+    const yrs = (bt.v2 && bt.v2.years) || [];
+    $('btYears').innerHTML = '<thead><tr><th>Year</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Return</th></tr></thead><tbody>' +
+      yrs.map((y) => `<tr><td>${esc(y.year)}</td><td class="num">${esc(y.trades)}</td><td class="num">${esc(pct(y.win * 100, 0))}</td><td class="num ${cls(y.retPct)}">${esc(pct(y.retPct, 2))}</td></tr>`).join('') + '</tbody>';
+
+    const mlv = data.ml || {};
+    const mt = (mlv.model && mlv.model.test) || {};
+    kpis($('mlKpis'), [
+      { k: 'Mode', v: mlv.eligible ? 'eligible' : 'shadow', d: 'never changes a paper trade' },
+      { k: 'Rows logged live', v: String(mlv.logged ?? '—'), d: (mlv.labeled ?? 0) + ' labeled' },
+      { k: 'Training rows', v: mlv.model ? String(mlv.model.rows) : '—', d: mlv.model ? mlv.model.seedRows + ' backtest + ' + mlv.model.liveRows + ' live' : 'trains once a day' },
+      { k: 'Out-of-sample AUC', v: mt.auc != null ? num(mt.auc, 3) : '—', d: mt.from ? mt.from + ' – ' + mt.to : '' },
+      { k: 'Top vs bottom half', v: mt.topHalfOutcome != null ? num(mt.topHalfOutcome, 3) + ' / ' + num(mt.bottomHalfOutcome, 3) : '—', d: 'avg R per trade' },
+      { k: 'This week score', v: mlv.currentScore != null ? pct(mlv.currentScore * 100, 0) : '—', d: 'chance of a winning week' },
+    ]);
+    $('mlNote').textContent = mlv.error || mlv.note || '';
+    const wts = (mlv.model && mlv.model.weights) || {};
+    $('mlWeights').innerHTML = Object.keys(wts).length ? '<thead><tr><th>Feature</th><th class="num">Weight (standardized)</th></tr></thead><tbody>' +
+      Object.entries(wts).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num ${cls(v)}">${esc(num(v, 3))}</td></tr>`).join('') + '</tbody>' : '';
     const form = $('settings');
     if (data.settings && !settingsDirty && !form.contains(document.activeElement)) {
       form.account.value = data.settings.account;

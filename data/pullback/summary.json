@@ -1,0 +1,376 @@
+{
+ "name": "Pullback-Squeeze Weekly Long v2",
+ "status": "watch-only",
+ "sizing": "$15,000 per name, at most 8 names a week, account $240,000",
+ "method": "Independent re-test on 76 large US stocks, daily OHLC 2010\u2013Dec 2026 (Yahoo via GitHub Actions). Signals at Friday close, buy Monday open, 5 bp costs per side. 5,360 rule sets were tried on 2010\u20132017 and judged on 2018\u20132026. The stock list is today's survivors, which flatters every result.",
+ "rules": {
+  "trend": "50-day > 200-day and close > 200-day",
+  "pullback": "20-day < 50-day",
+  "squeeze": "This week's high-low range (% of price) narrower than last week's",
+  "closeStrength": 0.8,
+  "regime": "QQQ above its 50-day average",
+  "stopPct": 8,
+  "hold": "Monday open to Friday close",
+  "rank": "Tightest range vs its 10-week average first",
+  "maxNames": 8,
+  "positionUsd": 15000
+ },
+ "v2": {
+  "label": "v2 (optimized)",
+  "trades": 1011,
+  "winRate": 0.546,
+  "profitFactor": 1.4,
+  "yearlyPct": 1.7,
+  "maxDdPct": -2.2,
+  "totalPnl": 67824,
+  "avgWin": 430,
+  "avgLoss": -369,
+  "stops": 31,
+  "train": {
+   "n": 440,
+   "win": 0.557,
+   "pf": 1.43,
+   "yr%": 1.34,
+   "dd%": -2.2,
+   "mar": 0.6
+  },
+  "test": {
+   "n": 571,
+   "win": 0.538,
+   "pf": 1.39,
+   "yr%": 2.03,
+   "dd%": -2.0,
+   "mar": 1.04
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 41,
+    "pnl": 77
+   },
+   {
+    "year": 2011,
+    "trades": 44,
+    "pnl": -1127
+   },
+   {
+    "year": 2012,
+    "trades": 32,
+    "pnl": -422
+   },
+   {
+    "year": 2013,
+    "trades": 74,
+    "pnl": 9109
+   },
+   {
+    "year": 2014,
+    "trades": 82,
+    "pnl": 13505
+   },
+   {
+    "year": 2015,
+    "trades": 54,
+    "pnl": -419
+   },
+   {
+    "year": 2016,
+    "trades": 47,
+    "pnl": 2193
+   },
+   {
+    "year": 2017,
+    "trades": 66,
+    "pnl": 2314
+   },
+   {
+    "year": 2018,
+    "trades": 50,
+    "pnl": -1381
+   },
+   {
+    "year": 2019,
+    "trades": 62,
+    "pnl": 3611
+   },
+   {
+    "year": 2020,
+    "trades": 50,
+    "pnl": -1274
+   },
+   {
+    "year": 2021,
+    "trades": 93,
+    "pnl": 5250
+   },
+   {
+    "year": 2022,
+    "trades": 10,
+    "pnl": -221
+   },
+   {
+    "year": 2023,
+    "trades": 95,
+    "pnl": 12537
+   },
+   {
+    "year": 2024,
+    "trades": 77,
+    "pnl": 464
+   },
+   {
+    "year": 2025,
+    "trades": 73,
+    "pnl": 6307
+   },
+   {
+    "year": 2026,
+    "trades": 61,
+    "pnl": 17302
+   }
+  ]
+ },
+ "v1": {
+  "label": "v1 re-test (old rules)",
+  "trades": 1584,
+  "winRate": 0.535,
+  "profitFactor": 1.18,
+  "yearlyPct": 1.33,
+  "maxDdPct": -8.4,
+  "totalPnl": 53495,
+  "avgWin": 411,
+  "avgLoss": -401,
+  "stops": 72,
+  "train": {
+   "n": 697,
+   "win": 0.524,
+   "pf": 1.17,
+   "yr%": 0.98,
+   "dd%": -5.0,
+   "mar": 0.2
+  },
+  "test": {
+   "n": 887,
+   "win": 0.545,
+   "pf": 1.19,
+   "yr%": 1.65,
+   "dd%": -9.0,
+   "mar": 0.18
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 83,
+    "pnl": -5572
+   },
+   {
+    "year": 2011,
+    "trades": 76,
+    "pnl": -1957
+   },
+   {
+    "year": 2012,
+    "trades": 83,
+    "pnl": 1534
+   },
+   {
+    "year": 2013,
+    "trades": 77,
+    "pnl": 10847
+   },
+   {
+    "year": 2014,
+    "trades": 122,
+    "pnl": 13598
+   },
+   {
+    "year": 2015,
+    "trades": 74,
+    "pnl": -4530
+   },
+   {
+    "year": 2016,
+    "trades": 94,
+    "pnl": -2995
+   },
+   {
+    "year": 2017,
+    "trades": 88,
+    "pnl": 7730
+   },
+   {
+    "year": 2018,
+    "trades": 99,
+    "pnl": -20673
+   },
+   {
+    "year": 2019,
+    "trades": 106,
+    "pnl": 8689
+   },
+   {
+    "year": 2020,
+    "trades": 75,
+    "pnl": 8571
+   },
+   {
+    "year": 2021,
+    "trades": 129,
+    "pnl": 17012
+   },
+   {
+    "year": 2022,
+    "trades": 67,
+    "pnl": -7295
+   },
+   {
+    "year": 2023,
+    "trades": 107,
+    "pnl": 18277
+   },
+   {
+    "year": 2024,
+    "trades": 117,
+    "pnl": 1531
+   },
+   {
+    "year": 2025,
+    "trades": 103,
+    "pnl": -1647
+   },
+   {
+    "year": 2026,
+    "trades": 84,
+    "pnl": 10373
+   }
+  ]
+ },
+ "baseline": {
+  "label": "Baseline: 8 random uptrend stocks a week, same exits",
+  "trades": 7048,
+  "winRate": 0.519,
+  "profitFactor": 1.1,
+  "yearlyPct": 3.57,
+  "maxDdPct": -15.6,
+  "totalPnl": 144497,
+  "avgWin": 431,
+  "avgLoss": -423,
+  "stops": 368,
+  "train": {
+   "n": 3336,
+   "win": 0.525,
+   "pf": 1.1,
+   "yr%": 3.0,
+   "dd%": -15.6,
+   "mar": 0.19
+  },
+  "test": {
+   "n": 3712,
+   "win": 0.513,
+   "pf": 1.1,
+   "yr%": 4.09,
+   "dd%": -15.7,
+   "mar": 0.26
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 416,
+    "pnl": -6438
+   },
+   {
+    "year": 2011,
+    "trades": 416,
+    "pnl": -23529
+   },
+   {
+    "year": 2012,
+    "trades": 416,
+    "pnl": 16991
+   },
+   {
+    "year": 2013,
+    "trades": 416,
+    "pnl": 21980
+   },
+   {
+    "year": 2014,
+    "trades": 416,
+    "pnl": 7688
+   },
+   {
+    "year": 2015,
+    "trades": 424,
+    "pnl": 3227
+   },
+   {
+    "year": 2016,
+    "trades": 416,
+    "pnl": 745
+   },
+   {
+    "year": 2017,
+    "trades": 416,
+    "pnl": 36686
+   },
+   {
+    "year": 2018,
+    "trades": 416,
+    "pnl": -28678
+   },
+   {
+    "year": 2019,
+    "trades": 416,
+    "pnl": 45562
+   },
+   {
+    "year": 2020,
+    "trades": 424,
+    "pnl": 36837
+   },
+   {
+    "year": 2021,
+    "trades": 416,
+    "pnl": 16596
+   },
+   {
+    "year": 2022,
+    "trades": 416,
+    "pnl": 1976
+   },
+   {
+    "year": 2023,
+    "trades": 416,
+    "pnl": 27546
+   },
+   {
+    "year": 2024,
+    "trades": 416,
+    "pnl": 10906
+   },
+   {
+    "year": 2025,
+    "trades": 416,
+    "pnl": 5196
+   },
+   {
+    "year": 2026,
+    "trades": 376,
+    "pnl": -28793
+   }
+  ]
+ },
+ "ml": {
+  "gbmTestPf": 1.13,
+  "logitTestPf": 1.16,
+  "ruleTestPf": 1.34,
+  "note": "Yearly walk-forward 2015\u20132026: ML picks did not beat the v2 rules out of sample, so ML runs in shadow mode only."
+ },
+ "grokReported": {
+  "trades": 362,
+  "winRate": 0.514,
+  "profitFactor": 1.42,
+  "maxDdPct": -4.7,
+  "note": "Earlier report, 2023\u20132026 only"
+ }
+}

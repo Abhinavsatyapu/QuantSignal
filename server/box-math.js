@@ -9,7 +9,18 @@ const EVAL_END_MIN = 16 * 60; // 16:00 ET, the cash close. At or after this, do 
 const HEARTBEAT_MS = 5 * 60 * 1000;
 const STALE_DAYS = 4;
 
-const RISK_NOTE = 'Paper trading only: this page never sends an order to a broker. The pattern is many small wins and infrequent losses capped at the spread width, sized so that width is about 2% of the account. The 2006–2026 backtest prices both legs with Black-Scholes at a flat VIX (no skew, no bid/ask) and books P&L only at the next Friday close, so the published drawdown is understated. SPY weeklies did not exist for much of the pre-2010 sample, so those years are hypothetical. A live credit uses the natural market (short bid minus long ask) when a chain quote exists, and otherwise the same flat-VIX model, marked "model". US holidays that fall on Friday are not moved to Thursday.';
+// v2 rules, chosen on Sep 2009–2017 and checked on 2018–Nov 2026 (independent re-test, see data/box/summary.json).
+const RULES = Object.freeze({
+  version: 'v2',
+  shortSigma: 0.8,   // short put 0.8 weekly σ below SPY
+  longSigma: 2.0,    // long put 2 weekly σ below SPY
+  smaDays: 100,      // SPY must close above its 100-day average
+  vixCap: 25,        // VIX under 25
+  termRatio: 0.9,    // VIX / VIX3M under 0.9 (clear contango)
+  earlyExit: 'Close at the close of any day before expiry when SPY closes below the short strike.',
+});
+
+const RISK_NOTE = 'Paper trading only: this page never sends an order to a broker. The pattern is many small wins and infrequent losses capped at the spread width, sized so a full loss is about 2% of the account. The v2 backtest (Sep 2009–Nov 2026) prices both legs with Black-Scholes at VIX with $0.05 per leg of costs, checks the early exit only at daily closes, and cannot see intraday gaps, so real drawdowns can be deeper. A live credit uses the natural market (short bid minus long ask) when a chain quote exists, and otherwise the same flat-VIX model, marked "model". US holidays that fall on Friday are not moved to Thursday.';
 
 function normCdf(x) {
   // Abramowitz and Stegun 7.1.26 erf, then Φ(x) = ½ (1 + erf(x / √2)).
@@ -34,10 +45,10 @@ function weeklySigma(spy, vix) {
   return spy * (vix / 100) * Math.sqrt(5 / 252);
 }
 
-function strikes(spy, vix) {
+function strikes(spy, vix, rules = RULES) {
   const sigma = weeklySigma(spy, vix);
-  let shortK = Math.round(spy - sigma);
-  let longK = Math.round(spy - 2 * sigma);
+  let shortK = Math.floor(spy - rules.shortSigma * sigma);
+  let longK = Math.floor(spy - rules.longSigma * sigma);
   if (longK >= shortK) longK = shortK - 1;
   return { sigma, shortK, longK, width: shortK - longK };
 }
@@ -184,16 +195,18 @@ function gateRow(id, label, pass, detail) {
   return { id, label, pass: !!pass, state: pass ? 'ON' : 'OFF', detail };
 }
 
-function gates(s) {
-  const spyOk = Number.isFinite(s.spy) && Number.isFinite(s.sma200) && s.spy > s.sma200;
-  const vixOk = Number.isFinite(s.vix) && s.vix < 25;
-  const termOk = Number.isFinite(s.vix) && Number.isFinite(s.vix3m) && s.vix < s.vix3m;
+function gates(s, rules = RULES) {
+  const sma = s.sma100;
+  const spyOk = Number.isFinite(s.spy) && Number.isFinite(sma) && s.spy > sma;
+  const vixOk = Number.isFinite(s.vix) && s.vix < rules.vixCap;
+  const ratio = Number.isFinite(s.vix) && Number.isFinite(s.vix3m) && s.vix3m > 0 ? s.vix / s.vix3m : NaN;
+  const termOk = Number.isFinite(ratio) && ratio < rules.termRatio;
   const rows = [
-    gateRow('spy_above_sma200', 'SPY close > 200-day SMA', spyOk,
-      Number.isFinite(s.spy) && Number.isFinite(s.sma200) ? `${fmtPx(s.spy)} vs SMA ${fmtPx(s.sma200)}` : 'SPY or 200-day SMA unavailable'),
-    gateRow('vix_below_25', 'VIX < 25', vixOk, Number.isFinite(s.vix) ? `VIX ${fmtPx(s.vix)}` : 'VIX unavailable'),
-    gateRow('vix_below_vix3m', 'VIX < VIX3M (contango)', termOk,
-      Number.isFinite(s.vix) && Number.isFinite(s.vix3m) ? `VIX ${fmtPx(s.vix)} vs VIX3M ${fmtPx(s.vix3m)}` : 'VIX or VIX3M unavailable'),
+    gateRow('spy_above_sma100', `SPY > ${rules.smaDays}-day SMA`, spyOk,
+      Number.isFinite(s.spy) && Number.isFinite(sma) ? `${fmtPx(s.spy)} vs SMA ${fmtPx(sma)}` : `SPY or ${rules.smaDays}-day SMA unavailable`),
+    gateRow('vix_below_cap', `VIX < ${rules.vixCap}`, vixOk, Number.isFinite(s.vix) ? `VIX ${fmtPx(s.vix)}` : 'VIX unavailable'),
+    gateRow('term_ratio', `VIX / VIX3M < ${rules.termRatio} (contango)`, termOk,
+      Number.isFinite(ratio) ? `VIX ${fmtPx(s.vix)} / VIX3M ${fmtPx(s.vix3m)} = ${ratio.toFixed(3)}` : 'VIX or VIX3M unavailable'),
   ];
   const failures = rows.filter((r) => !r.pass).map((r) => r.label + ' (' + r.detail + ')');
   return { all: rows.every((r) => r.pass), rows, failures };
@@ -205,7 +218,7 @@ function fmtPx(n) {
 
 function snapshotComplete(s) {
   if (!s) return false;
-  if (!Number.isFinite(s.spy) || !Number.isFinite(s.sma200) || !Number.isFinite(s.vix) || !Number.isFinite(s.vix3m)) return false;
+  if (!Number.isFinite(s.spy) || !Number.isFinite(s.sma100) || !Number.isFinite(s.vix) || !Number.isFinite(s.vix3m)) return false;
   if (daysBetween(s.vixDate, s.asOfDate) > STALE_DAYS) return false;
   if (daysBetween(s.vix3mDate, s.asOfDate) > STALE_DAYS) return false;
   return true;
@@ -218,8 +231,9 @@ function buildSnapshot({ spyBars, vixBars, vix3mBars, now, lastPrice, sources })
   const spy = clean(spyBars);
   const sessionStillOpen = et.weekday !== 'Sat' && et.weekday !== 'Sun' && et.minutes < EVAL_END_MIN;
   const completed = (sessionStillOpen && spy.length && spy[spy.length - 1].date === et.ymd) ? spy.slice(0, -1) : spy.slice();
-  const smaSample = completed.slice(-200);
-  const sma200 = smaSample.length >= 200 ? smaSample.reduce((sum, b) => sum + b.close, 0) / 200 : null;
+  const smaN = (n) => { const x = completed.slice(-n); return x.length >= n ? x.reduce((sum, b) => sum + b.close, 0) / n : null; };
+  const sma200 = smaN(200);
+  const sma100 = smaN(100);
   const spot = Number(lastPrice) > 0 ? Number(lastPrice) : (spy.length ? spy[spy.length - 1].close : null);
   const vix = latestOnOrBefore(clean(vixBars), et.ymd);
   const vix3m = latestOnOrBefore(clean(vix3mBars), et.ymd);
@@ -228,6 +242,7 @@ function buildSnapshot({ spyBars, vixBars, vix3mBars, now, lastPrice, sources })
     asOfDate: et.ymd,
     spy: Number.isFinite(spot) ? spot : null,
     sma200,
+    sma100,
     spyDate: completed.length ? completed[completed.length - 1].date : null,
     vix: vix ? vix.close : null,
     vixDate: vix ? vix.date : null,
@@ -236,9 +251,10 @@ function buildSnapshot({ spyBars, vixBars, vix3mBars, now, lastPrice, sources })
     sources: sources || {},
     bars: completed,
   };
+  Object.defineProperty(snap, 'vixBars', { value: clean(vixBars), enumerable: false });
   snap.complete = snapshotComplete(snap);
   snap.warnings = [];
-  if (!Number.isFinite(snap.sma200)) snap.warnings.push('Need 200 completed SPY sessions for the moving average');
+  if (!Number.isFinite(snap.sma100)) snap.warnings.push('Need 100 completed SPY sessions for the moving average');
   if (daysBetween(snap.vixDate, et.ymd) > STALE_DAYS) snap.warnings.push('VIX quote is more than 4 days behind');
   if (daysBetween(snap.vix3mDate, et.ymd) > STALE_DAYS) snap.warnings.push('VIX3M quote is more than 4 days behind');
   return snap;
@@ -348,6 +364,67 @@ function consecutiveHealthFails(recentNewestFirst, thisOk) {
   return n;
 }
 
+/** v2 early exit: first completed session after entry and before expiry whose close is under the short strike. */
+function earlyExitBar(bars, { week, expiry, shortK }) {
+  for (const b of bars || []) {
+    if (b.date > week && b.date < expiry && Number.isFinite(b.close) && b.close < shortK) return b;
+  }
+  return null;
+}
+
+/** P&L of closing early: buy back the spread at `debit` per share, plus round-trip commissions. */
+function earlyExitPnl({ credit, debit, n }) {
+  const qty = Math.max(0, n | 0);
+  const gross = (credit - debit) * 100 * qty;
+  const commission = commissionFor(qty) * 2;
+  return { debit, perShare: credit - debit, gross, commission, pnl: gross - commission };
+}
+
+const ML_FEATURES = ['vix', 'term_ratio', 'spy_vs_sma100', 'spy_vs_sma200', 'ret5', 'ret20', 'rv20', 'vrp', 'credit_to_width'];
+
+/** Same features as data/box/ml_seed.csv, computed from a snapshot at decision time. */
+function mlFeatures(snap, strike, credit) {
+  const bars = snap.bars || [];
+  const closes = bars.map((b) => b.close);
+  const spot = snap.spy;
+  const n = closes.length;
+  const back = (k) => (n >= k ? closes[n - k] : NaN);
+  let rv20 = NaN;
+  if (n >= 21) {
+    const r = []; for (let i = n - 20; i < n; i++) r.push(Math.log(closes[i] / closes[i - 1]));
+    const mu = r.reduce((a, b) => a + b, 0) / r.length;
+    rv20 = Math.sqrt(r.reduce((a, b) => a + (b - mu) ** 2, 0) / (r.length - 1) * 252) * 100;
+  }
+  const f = {
+    vix: snap.vix, term_ratio: snap.vix / snap.vix3m, spy_vs_sma100: spot / snap.sma100 - 1, spy_vs_sma200: spot / snap.sma200 - 1,
+    ret5: spot / back(5) - 1, ret20: spot / back(20) - 1, rv20, vrp: snap.vix - rv20,
+    credit_to_width: strike && credit ? credit / strike.width : NaN,
+  };
+  for (const k of ML_FEATURES) if (!Number.isFinite(f[k])) return null;
+  return f;
+}
+
+/** Rule outcome for an ML row once its expiry has passed: early exit on a close under the short strike, else settle. */
+function ruleOutcome({ week, expiry, shortK, longK, credit }, spyBars, vixBars) {
+  const after = (spyBars || []).filter((b) => b.date > week && b.date <= expiry);
+  const last = after[after.length - 1];
+  if (!last || last.date < expiry && !(spyBars || []).some((b) => b.date > expiry)) return null;
+  const width = shortK - longK;
+  const maxLoss = width - credit;
+  for (let i = 0; i < after.length - 1; i++) {
+    const b = after[i];
+    if (b.close < shortK) {
+      const v = latestOnOrBefore(vixBars || [], b.date);
+      const T = (after.length - 1 - i) / 252;
+      const debit = modelMarkDebit(b.close, v ? v.close : 20, shortK, longK, T);
+      const pnl = credit - debit - 0.10;
+      return { win: pnl > 0, r: pnl / maxLoss, exit: 'early', date: b.date };
+    }
+  }
+  const pnl = credit - Math.min(Math.max(shortK - last.close, 0), width);
+  return { win: pnl > 0, r: pnl / maxLoss, exit: 'expiry', date: last.date };
+}
+
 function backtestEquity(trades, scale = 0.5) {
   let equity = 1, peak = 1, maxDd = 0;
   let wins = 0, losses = 0, grossWin = 0, grossLoss = 0;
@@ -375,7 +452,7 @@ function backtestEquity(trades, scale = 0.5) {
 }
 
 module.exports = {
-  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE,
+  COMMISSION, LEGS, EVAL_START_MIN, EVAL_END_MIN, HEARTBEAT_MS, STALE_DAYS, RISK_NOTE, RULES, earlyExitBar, earlyExitPnl, ML_FEATURES, mlFeatures, ruleOutcome,
   normCdf, bsPut, weeklySigma, strikes, commissionFor, lots, economics, settlementPnl, marketSession,
   chainCredit, modelCredit, modelMarkDebit, etParts, addDays, daysBetween, entryFriday, expiryFor,
   inEvalWindow, fridayBeforeClose, closedFriday, nextEvaluation, gates, snapshotComplete, buildSnapshot,

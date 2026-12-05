@@ -12,6 +12,8 @@ async function main() {
   }
   try {
     const out = await runHeartbeat({ owner: 'cron' });
+    try { await require('./ps').runCycle({ owner: 'cron' }); }
+    catch (e) { log.error('ps.cron_failed', { error: e.message }); }
     await closeStore();
     process.exit(out && out.code ? 1 : 0);
   } catch (e) {

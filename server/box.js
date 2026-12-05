@@ -10,6 +10,14 @@ const market = require('./box-market');
 const backtest = require('./box-backtest');
 const { openSqliteStore, openPostgresStore } = require('./box-store');
 const { plainError } = require('./alpaca');
+const ml = require('./strategy-ml');
+
+const ML_STRATEGY = 'contango_shield';
+let seedCache = null;
+function seedRows() {
+  if (!seedCache) seedCache = ml.readSeed('box/ml_seed.csv', math.ML_FEATURES, 'week', 'win', 'ret_r');
+  return seedCache;
+}
 
 const LOCK_TTL_MS = 5.5 * 60 * 1000;
 const HEALTH_URL_DEFAULT = 'https://quantsignal-xnrq.onrender.com/health';
@@ -18,7 +26,9 @@ const SCHEDULER = {
   paperOnly: true,
   heartbeat: 'Every 5 minutes from the always-on worker, with a Render cron (*/5 * * * *) as a watchdog. A single-flight lock keeps the two from double-logging a week.',
   evaluation: 'Friday 15:25–16:00 America/New_York. A restart inside that window still evaluates. After 16:00 ET the week is logged as missed and no spread is opened.',
+  earlyExit: 'v2: after each close (Mon–Thu), if SPY closed below the short strike the paper spread is bought back at that close (model price at that day’s VIX).',
   settlement: 'The next Friday at or after 16:00 ET. Every check-in settles an open paper position whose expiry has passed, using that Friday’s SPY close.',
+  ml: 'Every Friday decision (traded or skipped) is logged with its features and labeled after expiry. A shadow model retrains once a day.',
 };
 
 let deps = {};
@@ -74,6 +84,7 @@ async function settleSpot(expiry, snap) {
 
 function buildProposal(snap, settings, week) {
   const g = math.gates(snap);
+  if (!Number.isFinite(snap.spy) || !Number.isFinite(snap.vix)) return { gates: g, strike: { shortK: NaN, longK: NaN, width: NaN, sigma: NaN }, expiry: math.expiryFor(week), week };
   const strike = math.strikes(snap.spy, snap.vix);
   const expiry = math.expiryFor(week);
   return { gates: g, strike, expiry, week };
@@ -119,12 +130,14 @@ async function propose(settings) {
     return { ...base, action: 'unavailable', reason: (snap.warnings && snap.warnings.join('; ')) || 'Market data incomplete', credit: null, lots: 0, views: [], payoff: [] };
   }
   const cred = await creditFor(snap, base.strike, base.expiry);
-  return { ...attachCredit(base, settings, cred), snap: publicSnap(snap) };
+  const out = { ...attachCredit(base, settings, cred), snap: publicSnap(snap) };
+  Object.defineProperty(out, '__snap', { value: snap, enumerable: false });
+  return out;
 }
 
 function publicSnap(snap) {
   return {
-    asOf: snap.asOf, asOfDate: snap.asOfDate, spy: snap.spy, sma200: snap.sma200, spyDate: snap.spyDate,
+    asOf: snap.asOf, asOfDate: snap.asOfDate, spy: snap.spy, sma200: snap.sma200, sma100: snap.sma100, spyDate: snap.spyDate,
     vix: snap.vix, vixDate: snap.vixDate, vix3m: snap.vix3m, vix3mDate: snap.vix3mDate,
     sources: snap.sources, warnings: snap.warnings || [], complete: !!snap.complete,
   };
@@ -190,25 +203,85 @@ async function evaluateNow({ manual = false } = {}) {
     payload: decisionPayload(proposal, { account: settings.account, riskPct: settings.riskPct, manual }),
   });
   if (!saved.inserted) return { logged: false, alreadyLogged: true, week: saved.row, proposal };
+  await logMl(week, proposal);
   log.info(status === 'open' ? 'box.open' : 'box.skip', { week, reason: proposal.reason, lots: proposal.lots, creditSource: proposal.creditSource });
   return { logged: true, alreadyLogged: false, week: saved.row, proposal };
+}
+
+/** Log the Friday decision for the ML table (features + strikes + model credit), traded or not. */
+async function logMl(week, proposal) {
+  try {
+    const snapFull = proposal.__snap;
+    if (!snapFull || !Number.isFinite(proposal.shortK)) return;
+    const credit = proposal.credit || math.modelCredit(snapFull.spy, proposal.shortK, proposal.longK, snapFull.vix).value;
+    const f = math.mlFeatures(snapFull, proposal.strike || { width: proposal.width }, credit);
+    if (!f) return;
+    await ml.logEvent({ strategy: ML_STRATEGY, key: week, kind: proposal.action === 'open' ? 'trade' : 'skip', date: week, features: f,
+      meta: { expiry: proposal.expiry, shortK: proposal.shortK, longK: proposal.longK, credit, gates: proposal.gates && proposal.gates.all } });
+  } catch (e) { log.error('box.ml_log_failed', { week, error: e.message }); }
+}
+
+/** Label ML rows whose expiry has passed with the v2 rule outcome, then retrain the shadow model once a day. */
+async function mlMaintenance(snap) {
+  const store = await getStore();
+  let labeled = 0;
+  for (const e of await ml.unlabeled(ML_STRATEGY)) {
+    const meta = e.meta || {};
+    if (!meta.expiry || !snap || !snap.bars) continue;
+    const out = math.ruleOutcome({ week: e.event_date, expiry: meta.expiry, shortK: meta.shortK, longK: meta.longK, credit: meta.credit }, snap.bars, snap.vixBars);
+    if (!out) continue;
+    await ml.setLabel(ML_STRATEGY, e.key, out.win, out.r);
+    labeled += 1;
+  }
+  const res = await ml.maybeTrain(ML_STRATEGY, math.ML_FEATURES, seedRows(), (k) => store.getMeta(k), (k, v) => store.setMeta(k, v));
+  return { labeled, trained: !!res.trained };
+}
+
+/** v2 early exit for open spreads: a completed close under the short strike before expiry. */
+async function earlyExits(snap) {
+  const store = await getStore();
+  const closed = [];
+  if (!snap || !snap.bars) return closed;
+  for (const row of (await store.listWeeks()).filter((w) => w.status === 'open')) {
+    const p = row.payload || {};
+    if (!p.expiry || !Number.isFinite(p.shortK)) continue;
+    const bar = math.earlyExitBar(snap.bars, { week: row.week, expiry: p.expiry, shortK: p.shortK });
+    if (!bar) continue;
+    const vixBar = (snap.vixBars || []).filter((b) => b.date <= bar.date).pop();
+    const sessionsLeft = Math.max(1, snap.bars.filter((b) => b.date > bar.date && b.date <= p.expiry).length || Math.round(math.daysBetween(bar.date, p.expiry) * 5 / 7));
+    const debit = math.modelMarkDebit(bar.close, vixBar ? vixBar.close : snap.vix, p.shortK, p.longK, sessionsLeft / 252);
+    const res = math.earlyExitPnl({ credit: p.credit, debit, n: p.lots });
+    const payload = { ...p, settle: { ...res, spot: bar.close, early: true, exitDate: bar.date, debitSource: 'model', settledAt: nowDate().toISOString() } };
+    const updated = await store.updateOpen(row.week, 'closed', 'Early exit: SPY ' + bar.close.toFixed(2) + ' closed under the ' + p.shortK + ' short strike on ' + bar.date, payload);
+    if (updated.changes > 0) { closed.push(updated.row); log.info('box.early_exit', { week: row.week, date: bar.date, pnl: res.pnl }); }
+  }
+  return closed;
 }
 
 async function settleDue() {
   const store = await getStore();
   const now = nowDate();
   const et = math.etParts(now);
-  const weeks = await store.listWeeks();
-  const open = weeks.filter((w) => w.status === 'open');
   const settled = [];
   const errors = [];
+  let snapNow = null;
+  try { snapNow = await snapshot(); }
+  catch (e) { errors.push('snapshot: ' + e.message); }
+  if (snapNow) {
+    try { settled.push(...await earlyExits(snapNow)); }
+    catch (e) { errors.push('early exit: ' + e.message); log.error('box.early_exit_failed', { error: e.message }); }
+    try { await mlMaintenance(snapNow); }
+    catch (e) { log.error('box.ml_failed', { error: e.message }); }
+  }
+  const weeks = await store.listWeeks();
+  const open = weeks.filter((w) => w.status === 'open');
   for (const row of open) {
     const expiry = row.payload && row.payload.expiry;
     if (!expiry) continue;
     const due = et.ymd > expiry || (et.ymd === expiry && et.minutes >= math.EVAL_END_MIN);
     if (!due) continue;
     let spot;
-    try { spot = await settleSpot(expiry, null); }
+    try { spot = await settleSpot(expiry, snapNow); }
     catch (e) {
       log.error('box.settle_no_close', { week: row.week, expiry, error: e.message });
       errors.push(row.week + ': ' + e.message);
@@ -506,6 +579,8 @@ async function dashboard({ fresh = false } = {}) {
     weeks,
     stats: math.paperStats(weeks),
     backtest: backtest.load(),
+    rules: math.RULES,
+    ml: await mlView(live),
     heartbeat: heartbeatView(last, recent, lastError),
     nextEvaluation: math.nextEvaluation(nowDate()),
     nextSettlement: nextSettle,
@@ -513,10 +588,23 @@ async function dashboard({ fresh = false } = {}) {
   };
 }
 
+async function mlView(live) {
+  try {
+    const sum = await ml.summary(ML_STRATEGY);
+    let score = null;
+    if (live && live.__snap && Number.isFinite(live.shortK)) {
+      const model = await ml.loadModel(ML_STRATEGY);
+      const credit = live.credit || math.modelCredit(live.__snap.spy, live.shortK, live.longK, live.__snap.vix).value;
+      score = ml.score(model, math.mlFeatures(live.__snap, { width: live.width }, credit));
+    }
+    return { ...sum, currentScore: score };
+  } catch (e) { return { error: e.message }; }
+}
+
 async function liveBoard() {
   const now = nowDate();
   const q = await market.loadLiveQuotes(now);
-  const gates = math.gates({ spy: q.spy, sma200: q.sma200, vix: q.vix, vix3m: q.vix3m });
+  const gates = math.gates({ spy: q.spy, sma200: q.sma200, sma100: q.sma100, vix: q.vix, vix3m: q.vix3m });
   const strikes = Number.isFinite(q.spy) && Number.isFinite(q.vix) ? math.strikes(q.spy, q.vix) : null;
   const session = math.marketSession(now);
   const store = await getStore();
@@ -539,7 +627,7 @@ async function liveBoard() {
     staleSec: ageMs != null ? Math.max(0, Math.round(ageMs / 1000)) : null,
     spy: q.spy, spySource: q.spySource || null,
     vix: q.vix, vix3m: q.vix3m, vixNote: 'VIX and VIX3M may be delayed',
-    sma200: q.sma200,
+    sma200: q.sma200, sma100: q.sma100,
     gates, strikes, position,
     asOf: q.asOf,
   };

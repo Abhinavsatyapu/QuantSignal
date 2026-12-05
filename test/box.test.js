@@ -13,18 +13,32 @@ const box = require('../server/box');
 const root = path.join(__dirname, '..');
 
 test('gates, strikes, lots, black-scholes, and settlement', () => {
-  const pass = math.gates({ spy: 110, sma200: 100, vix: 18, vix3m: 20 });
+  // v2 gates: SPY > 100-day, VIX < 25, VIX/VIX3M < 0.9
+  const pass = math.gates({ spy: 110, sma100: 100, vix: 17, vix3m: 20 });
   assert.equal(pass.all, true);
   assert.deepEqual(pass.rows.map((r) => r.state), ['ON', 'ON', 'ON']);
-  assert.equal(math.gates({ spy: 100, sma200: 100, vix: 18, vix3m: 20 }).rows[0].state, 'OFF');
-  assert.equal(math.gates({ spy: 110, sma200: 100, vix: 25, vix3m: 30 }).rows[1].state, 'OFF');
-  assert.equal(math.gates({ spy: 110, sma200: 100, vix: 20, vix3m: 19 }).rows[2].state, 'OFF');
-  assert.equal(math.gates({ spy: 110, sma200: null, vix: null, vix3m: null }).all, false);
+  assert.equal(math.gates({ spy: 100, sma100: 100, vix: 17, vix3m: 20 }).rows[0].state, 'OFF');
+  assert.equal(math.gates({ spy: 110, sma100: 100, vix: 25, vix3m: 30 }).rows[1].state, 'OFF');
+  assert.equal(math.gates({ spy: 110, sma100: 100, vix: 18, vix3m: 20 }).rows[2].state, 'OFF'); // ratio 0.90 is not < 0.9
+  assert.equal(math.gates({ spy: 110, sma100: null, vix: null, vix3m: null }).all, false);
 
   const s = math.strikes(500, 20);
   const move = 500 * 0.2 * Math.sqrt(5 / 252);
-  assert.equal(s.shortK, Math.round(500 - move));
-  assert.equal(s.longK, Math.round(500 - 2 * move));
+  assert.equal(s.shortK, Math.floor(500 - 0.8 * move));
+  assert.equal(s.longK, Math.floor(500 - 2 * move));
+
+  // v2 early exit and rule outcome
+  const exitBar = math.earlyExitBar([{ date: '2026-12-07', close: 495 }, { date: '2026-12-08', close: 480 }, { date: '2026-12-11', close: 470 }],
+    { week: '2026-12-04', expiry: '2026-12-11', shortK: 485 });
+  assert.equal(exitBar.date, '2026-12-08');
+  const ee = math.earlyExitPnl({ credit: 1.2, debit: 3, n: 2 });
+  assert.equal(ee.pnl, (1.2 - 3) * 100 * 2 - 0.65 * 2 * 2 * 2); // open + close, 2 legs, 2 lots
+  const spyB = [{ date: '2026-12-04', close: 500 }, { date: '2026-12-07', close: 499 }, { date: '2026-12-08', close: 498 },
+    { date: '2026-12-09', close: 497 }, { date: '2026-12-10', close: 496 }, { date: '2026-12-11', close: 495 }];
+  const win = math.ruleOutcome({ week: '2026-12-04', expiry: '2026-12-11', shortK: 489, longK: 476, credit: 1 }, spyB, []);
+  assert.equal(win.win, true); assert.equal(win.exit, 'expiry');
+  assert.ok(Math.abs(win.r - 1 / 12) < 1e-12);
+  assert.equal(math.ruleOutcome({ week: '2026-12-04', expiry: '2026-12-11', shortK: 489, longK: 476, credit: 1 }, spyB.slice(0, 4), []), null);
   assert.equal(s.width, s.shortK - s.longK);
   assert.ok(s.width >= 1);
 
@@ -38,9 +52,9 @@ test('gates, strikes, lots, black-scholes, and settlement', () => {
   assert.equal(deep.intrinsic, 14);
   assert.equal(deep.commission, 0.65 * 2 * 3);
   assert.equal(deep.pnl, (1.5 - 14) * 100 * 3 - deep.commission);
-  const win = math.settlementPnl({ shortK: 486, width: 14, credit: 1.5, spot: 500, n: 3 });
-  assert.equal(win.intrinsic, 0);
-  assert.ok(win.pnl > 0);
+  const win2 = math.settlementPnl({ shortK: 486, width: 14, credit: 1.5, spot: 500, n: 3 });
+  assert.equal(win2.intrinsic, 0);
+  assert.ok(win2.pnl > 0);
   const natural = math.chainCredit({ bid: 2.2, ask: 2.4 }, { bid: 0.9, ask: 1.05 });
   assert.equal(natural.value, 2.2 - 1.05);
   assert.equal(math.chainCredit({ bid: 0, ask: 1 }, { bid: 0.2, ask: 0.3 }), null);
@@ -130,22 +144,32 @@ test('chain source falls through retries to the next source, then to the model',
   }
 });
 
-test('backtest file matches the published 649-trade contango summary', () => {
+test('backtest file matches the v2 re-test summary', () => {
   const bt = backtest.load();
-  assert.equal(bt.trades, 649);
-  assert.equal(bt.first, '2006-07-28');
-  assert.ok(Math.abs(bt.winRate - 0.9275808936825886) < 1e-12);
-  assert.ok(Math.abs(bt.profitFactor - 1.9395330111247258) < 1e-12);
-  assert.ok(bt.curve.length > 600);
-  assert.ok(bt.curve[bt.curve.length - 1].equity > 1);
+  const sum = JSON.parse(fs.readFileSync(path.join(root, 'data/box/summary.json'), 'utf8'));
+  assert.equal(bt.trades, sum.v2.trades);
+  assert.equal(bt.curve.length, sum.v2.trades);
+  assert.equal(bt.rules.shortSigma, math.RULES.shortSigma);
+  assert.equal(bt.rules.smaDays, math.RULES.smaDays);
+  assert.equal(bt.rules.termRatio, math.RULES.termRatio);
+  // the compounded curve reproduces the published total return and drawdown
+  const last = bt.curve[bt.curve.length - 1].equity;
+  assert.ok(Math.abs((last - 1) * 100 - sum.v2.totalReturnPct) < 0.15, last);
+  assert.ok(Math.abs(bt.curveMaxDdPct - sum.v2.maxDdPct) < 0.15, bt.curveMaxDdPct);
+  assert.ok(sum.v2.profitFactor > sum.v1.profitFactor);
+  assert.ok(sum.v2.maxDdPct > sum.v1.maxDdPct);
 });
 
 test('paper decisions are idempotent, settle once, and the heartbeat restarts only after repeated health failures', async () => {
   function memoryStore() { return openSqliteStore(new Database(':memory:')); }
+  const mlDb = new Database(':memory:');
+  const ml = require('../server/strategy-ml');
+  mlDb.exec(ml.SQLITE);
+  ml.setIoForTest(require('../server/box-store').sqliteIo(mlDb));
   function marketFor(spotOnExpiry) {
     return {
       snapshot: async () => ({
-        asOf: '2026-12-04T20:30:00.000Z', asOfDate: '2026-12-04', spy: 500, sma200: 450, spyDate: '2026-12-03',
+        asOf: '2026-12-04T20:30:00.000Z', asOfDate: '2026-12-04', spy: 500, sma200: 450, sma100: 460, spyDate: '2026-12-03',
         vix: 16, vixDate: '2026-12-04', vix3m: 18, vix3mDate: '2026-12-04', sources: { spy: 'test' }, warnings: [], complete: true,
       }),
       credit: async () => ({ value: 1.2, source: 'test', short: { bid: 2.2, ask: 2.4 }, long: { bid: 0.9, ask: 1.0 }, errors: [] }),
@@ -272,6 +296,7 @@ test('paper decisions are idempotent, settle once, and the heartbeat restarts on
   assert.equal(dash.mtm.source, 'chain-mid');
   assert.equal(dash.mtm.debit, 0.5);
 
+  ml.setIoForTest(null);
   box.setDepsForTest(null);
   process.env.DATABASE_URL = 'postgres://127.0.0.1:1/none';
   const firstStore = box.getStore();

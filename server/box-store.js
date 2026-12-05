@@ -207,4 +207,4 @@ async function openPostgresStore(pool) {
   return createStore(pgIo(p), { backend: 'postgres', durable: true, close: own ? () => p.end() : null });
 }
 
-module.exports = { openSqliteStore, openPostgresStore, createStore, toPg, DEFAULTS };
+module.exports = { openSqliteStore, openPostgresStore, createStore, toPg, DEFAULTS, sqliteIo, pgIo, makePool };

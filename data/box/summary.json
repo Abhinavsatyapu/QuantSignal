@@ -1,17 +1,431 @@
 {
-  "name": "Weekly Put Spread (+VIX<VIX3M contango) | SPY",
-  "risk": "2% of equity (half of the 4% engine: summary.py ALLOC=0.5)",
-  "trades": 649,
-  "first": "2006-07-28",
+ "name": "Contango Shield v2",
+ "risk": "2% of account per week (max loss of the spread)",
+ "method": "Independent re-test on real SPY, VIX and VIX3M daily closes (Yahoo + Cboe via GitHub Actions). Both legs priced with Black-Scholes at VIX, r = 0, $0.05 per leg per share for slippage and fees. Rules chosen on Sep 2009\u20132017 only, then judged on 2018\u2013Nov 2026 data they never saw.",
+ "rules": {
+  "shortSigma": 0.8,
+  "longSigma": 2.0,
+  "smaDays": 100,
+  "vixCap": 25,
+  "termRatio": 0.9,
+  "earlyExit": "Close the spread at the close of any day before expiry when SPY closes below the short strike."
+ },
+ "v2": {
+  "label": "v2 (optimized, flat VIX pricing)",
+  "note": "Rules now traded on paper.",
+  "trades": 475,
+  "winRate": 0.888,
+  "profitFactor": 2.0,
+  "cagrPct": 1.66,
+  "maxDdPct": -1.7,
+  "worstWeekPct": -1.22,
+  "avgWinPct": 0.13,
+  "avgLossPct": -0.52,
+  "totalReturnPct": 31.4,
+  "first": "2010-02-26",
+  "last": "2026-10-16",
+  "train": {
+   "n": 232,
+   "win": 0.909,
+   "pf": 1.98,
+   "cagr%": 1.36,
+   "dd%": -1.2,
+   "worst%": -0.99,
+   "mar": 1.09
+  },
+  "test": {
+   "n": 243,
+   "win": 0.868,
+   "pf": 2.0,
+   "cagr%": 1.92,
+   "dd%": -1.7,
+   "worst%": -1.22,
+   "mar": 1.12
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 21,
+    "win": 0.952,
+    "retPct": 1.13
+   },
+   {
+    "year": 2011,
+    "trades": 17,
+    "win": 0.765,
+    "retPct": -0.41
+   },
+   {
+    "year": 2012,
+    "trades": 30,
+    "win": 0.967,
+    "retPct": 2.69
+   },
+   {
+    "year": 2013,
+    "trades": 27,
+    "win": 0.926,
+    "retPct": 1.28
+   },
+   {
+    "year": 2014,
+    "trades": 28,
+    "win": 0.857,
+    "retPct": -0.0
+   },
+   {
+    "year": 2015,
+    "trades": 28,
+    "win": 0.821,
+    "retPct": -0.13
+   },
+   {
+    "year": 2016,
+    "trades": 35,
+    "win": 0.971,
+    "retPct": 2.93
+   },
+   {
+    "year": 2017,
+    "trades": 46,
+    "win": 0.935,
+    "retPct": 3.17
+   },
+   {
+    "year": 2018,
+    "trades": 27,
+    "win": 0.889,
+    "retPct": 0.54
+   },
+   {
+    "year": 2019,
+    "trades": 25,
+    "win": 0.88,
+    "retPct": 1.17
+   },
+   {
+    "year": 2020,
+    "trades": 16,
+    "win": 0.938,
+    "retPct": 1.16
+   },
+   {
+    "year": 2021,
+    "trades": 43,
+    "win": 0.907,
+    "retPct": 4.41
+   },
+   {
+    "year": 2022,
+    "trades": 10,
+    "win": 0.7,
+    "retPct": -0.86
+   },
+   {
+    "year": 2023,
+    "trades": 32,
+    "win": 0.844,
+    "retPct": 1.75
+   },
+   {
+    "year": 2024,
+    "trades": 33,
+    "win": 0.848,
+    "retPct": 2.27
+   },
+   {
+    "year": 2025,
+    "trades": 29,
+    "win": 0.897,
+    "retPct": 3.69
+   },
+   {
+    "year": 2026,
+    "trades": 28,
+    "win": 0.821,
+    "retPct": 2.66
+   }
+  ]
+ },
+ "v2Skew": {
+  "label": "v2 with put skew (+3 vol pts per \u03c3)",
+  "note": "Closer to a real skewed chain; treat as the optimistic case.",
+  "trades": 477,
+  "winRate": 0.893,
+  "profitFactor": 2.51,
+  "cagrPct": 2.35,
+  "maxDdPct": -1.5,
+  "worstWeekPct": -1.16,
+  "avgWinPct": 0.151,
+  "avgLossPct": -0.503,
+  "totalReturnPct": 47.1,
+  "first": "2010-02-26",
+  "last": "2026-10-16",
+  "train": {
+   "n": 234,
+   "win": 0.919,
+   "pf": 2.59,
+   "cagr%": 2.06,
+   "dd%": -1.0,
+   "worst%": -0.98,
+   "mar": 1.99
+  },
+  "test": {
+   "n": 243,
+   "win": 0.868,
+   "pf": 2.46,
+   "cagr%": 2.61,
+   "dd%": -1.5,
+   "worst%": -1.16,
+   "mar": 1.72
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 21,
+    "win": 0.952,
+    "retPct": 1.7
+   },
+   {
+    "year": 2011,
+    "trades": 17,
+    "win": 0.765,
+    "retPct": -0.06
+   },
+   {
+    "year": 2012,
+    "trades": 30,
+    "win": 0.967,
+    "retPct": 3.37
+   },
+   {
+    "year": 2013,
+    "trades": 29,
+    "win": 0.966,
+    "retPct": 2.14
+   },
+   {
+    "year": 2014,
+    "trades": 28,
+    "win": 0.893,
+    "retPct": 0.78
+   },
+   {
+    "year": 2015,
+    "trades": 28,
+    "win": 0.821,
+    "retPct": 0.53
+   },
+   {
+    "year": 2016,
+    "trades": 35,
+    "win": 0.971,
+    "retPct": 3.65
+   },
+   {
+    "year": 2017,
+    "trades": 46,
+    "win": 0.935,
+    "retPct": 3.94
+   },
+   {
+    "year": 2018,
+    "trades": 27,
+    "win": 0.889,
+    "retPct": 1.24
+   },
+   {
+    "year": 2019,
+    "trades": 25,
+    "win": 0.88,
+    "retPct": 1.78
+   },
+   {
+    "year": 2020,
+    "trades": 16,
+    "win": 0.938,
+    "retPct": 1.58
+   },
+   {
+    "year": 2021,
+    "trades": 43,
+    "win": 0.907,
+    "retPct": 5.55
+   },
+   {
+    "year": 2022,
+    "trades": 10,
+    "win": 0.7,
+    "retPct": -0.57
+   },
+   {
+    "year": 2023,
+    "trades": 32,
+    "win": 0.844,
+    "retPct": 2.4
+   },
+   {
+    "year": 2024,
+    "trades": 33,
+    "win": 0.848,
+    "retPct": 3.08
+   },
+   {
+    "year": 2025,
+    "trades": 29,
+    "win": 0.897,
+    "retPct": 4.37
+   },
+   {
+    "year": 2026,
+    "trades": 28,
+    "win": 0.821,
+    "retPct": 3.26
+   }
+  ]
+ },
+ "v1": {
+  "label": "v1 re-test (old rules)",
+  "note": "1\u03c3/2\u03c3, SPY > 200-day, VIX < 25, VIX < VIX3M, hold to expiry.",
+  "trades": 587,
+  "winRate": 0.935,
+  "profitFactor": 1.69,
+  "cagrPct": 1.28,
+  "maxDdPct": -4.9,
+  "worstWeekPct": -2.0,
+  "avgWinPct": 0.093,
+  "avgLossPct": -0.799,
+  "totalReturnPct": 22.9,
+  "first": "2010-09-24",
   "last": "2026-11-20",
-  "winRate": 0.9275808936825886,
-  "profitFactor": 1.9395330111247258,
-  "avgWinPct": 0.1462258293863347,
-  "avgLossPct": -0.9656629098582299,
-  "expectancyPct": 0.06570384056585002,
-  "maxDdPct": -4.538757116597447,
-  "cagrPct": 1.2559655142649673,
-  "totalReturnPct": 52.56768073997833,
-  "sharpe": 0.826864144169764,
-  "source": "hw_summary_half_alloc.json key 'Weekly Put Spread (+VIX<VIX3M contango) | SPY' full block. Equity curve on the page is compounded from trades_spy_contango.csv with each trade return scaled by 0.5 so it matches this 2% risk."
+  "train": {
+   "n": 262,
+   "win": 0.939,
+   "pf": 1.39,
+   "cagr%": 0.6,
+   "dd%": -4.9,
+   "worst%": -2.0,
+   "mar": 0.12
+  },
+  "test": {
+   "n": 325,
+   "win": 0.932,
+   "pf": 1.87,
+   "cagr%": 1.85,
+   "dd%": -3.7,
+   "worst%": -2.0,
+   "mar": 0.51
+  },
+  "years": [
+   {
+    "year": 2010,
+    "trades": 10,
+    "win": 1.0,
+    "retPct": 0.56
+   },
+   {
+    "year": 2011,
+    "trades": 23,
+    "win": 0.957,
+    "retPct": 0.62
+   },
+   {
+    "year": 2012,
+    "trades": 34,
+    "win": 0.941,
+    "retPct": 1.13
+   },
+   {
+    "year": 2013,
+    "trades": 36,
+    "win": 0.944,
+    "retPct": 1.79
+   },
+   {
+    "year": 2014,
+    "trades": 38,
+    "win": 0.868,
+    "retPct": -2.46
+   },
+   {
+    "year": 2015,
+    "trades": 37,
+    "win": 0.865,
+    "retPct": -2.36
+   },
+   {
+    "year": 2016,
+    "trades": 39,
+    "win": 0.974,
+    "retPct": 2.35
+   },
+   {
+    "year": 2017,
+    "trades": 45,
+    "win": 1.0,
+    "retPct": 2.79
+   },
+   {
+    "year": 2018,
+    "trades": 36,
+    "win": 0.917,
+    "retPct": -2.91
+   },
+   {
+    "year": 2019,
+    "trades": 42,
+    "win": 0.929,
+    "retPct": 2.23
+   },
+   {
+    "year": 2020,
+    "trades": 21,
+    "win": 0.905,
+    "retPct": -0.51
+   },
+   {
+    "year": 2021,
+    "trades": 45,
+    "win": 0.978,
+    "retPct": 5.35
+   },
+   {
+    "year": 2022,
+    "trades": 7,
+    "win": 0.714,
+    "retPct": -1.61
+   },
+   {
+    "year": 2023,
+    "trades": 44,
+    "win": 0.932,
+    "retPct": 2.47
+   },
+   {
+    "year": 2024,
+    "trades": 50,
+    "win": 0.92,
+    "retPct": 3.5
+   },
+   {
+    "year": 2025,
+    "trades": 41,
+    "win": 0.951,
+    "retPct": 5.06
+   },
+   {
+    "year": 2026,
+    "trades": 39,
+    "win": 0.949,
+    "retPct": 2.87
+   }
+  ]
+ },
+ "grokReported": {
+  "trades": 649,
+  "winRate": 0.928,
+  "profitFactor": 1.94,
+  "maxDdPct": -4.5,
+  "note": "Earlier report, 2006\u20132026, no costs"
+ }
 }

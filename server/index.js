@@ -336,6 +336,7 @@ app.get('/api/paper-background', (req, res) => res.status(404).json({ error: 'Se
 app.use('/api', derivatives.router({ stockSymbols }));
 app.use('/api', require('./strategy').router({ stockSymbols }));
 app.use('/api', require('./box').router());
+app.use('/api', require('./ps').router());
 app.all(/^\/api\/.*/, (req, res) => res.status(404).json({ error: 'Unknown API endpoint ' + req.path }));
 
 // ------------------------------------------------------------------ frontend
@@ -365,6 +366,7 @@ app.get('/sheet-lab', (req, res) => res.sendFile(path.join(PUB, 'sheet-lab.html'
 app.get('/weekly', (req, res) => res.sendFile(path.join(PUB, 'weekly.html')));
 app.get('/contango-shield', (req, res) => res.sendFile(path.join(PUB, 'box.html')));
 app.get('/box', (req, res) => res.redirect(302, '/contango-shield'));
+app.get('/pullback-squeeze', (req, res) => res.sendFile(path.join(PUB, 'pullback-squeeze.html')));
 // static assets: HTML revalidated every time (no stale UI after a deploy); JS/CSS/images cached 1 h with ETag revalidation
 app.use(express.static(PUB, { extensions: ['html'], index: false, etag: true, setHeaders: (res, file) => res.setHeader('Cache-Control', /\.html$/.test(file) ? 'no-cache' : /sheet-data\.js$/.test(file) ? 'public, max-age=86400' : 'public, max-age=3600, must-revalidate') }));
 // friendly 404 / 500 pages (JSON for API callers)
@@ -392,6 +394,7 @@ async function warmup() {
   if (process.env.NODE_ENV !== 'test') {
     setTimeout(() => {
       require('./box').catchUp({ reason: 'startup' }).catch((e) => log.error('box.startup_catchup_failed', { error: e.message }));
+      require('./ps').runCycle({ owner: 'web-startup' }).catch((e) => log.error('ps.startup_cycle_failed', { error: e.message }));
     }, 8000).unref();
   }
 }

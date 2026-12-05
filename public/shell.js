@@ -8,6 +8,7 @@
     builder: { section: 'options', label: 'Options Builder', href: '/builder' },
     weekly: { section: 'options', label: 'Weekly Plan', href: '/weekly' },
     'contango-shield': { section: 'options', label: 'Contango Shield', href: '/contango-shield' },
+    'pullback-squeeze': { section: 'options', label: 'Pullback-Squeeze', href: '/pullback-squeeze' },
     strategies: { section: 'options', label: 'Saved Strategies', href: '/strategies' },
     'options-settings': { section: 'options', label: 'Options Settings', href: '/options-settings' },
     manual: { section: 'options', label: 'Labs', href: '/manual' },
@@ -86,6 +87,7 @@
       ['builder', 'Builder'],
       ['weekly', 'Weekly Plan'],
       ['contango-shield', 'Contango Shield'],
+      ['pullback-squeeze', 'Pullback-Squeeze'],
       ['strategies', 'Saved Strategies'],
       ['options-settings', 'Settings'],
     ];

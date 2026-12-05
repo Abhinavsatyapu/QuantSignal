@@ -6,6 +6,8 @@ data/*
 !data/reference/
 !data/box/
 !data/box/**
+!data/pullback/
+!data/pullback/**
 logs/
 *.db
 *.db-wal

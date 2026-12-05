@@ -11,6 +11,7 @@ COPY public ./public
 COPY scripts ./scripts
 COPY data/reference ./data/reference
 COPY data/box ./data/box
+COPY data/pullback ./data/pullback
 COPY docs ./docs
 COPY config.json ./config.json
 RUN date -u +%Y-%m-%dT%H:%M:%SZ > /app/BUILD_TIME

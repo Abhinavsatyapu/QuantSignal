@@ -29,7 +29,7 @@ label.f input{background:var(--panel2);color:var(--text);border:1px solid var(--
 <main>
   <p class="page-sub" style="letter-spacing:.08em;text-transform:uppercase;font-size:11px;margin-bottom:4px">Options · paper only</p>
   <h1 class="page-title">Contango Shield: Weekly SPY Put Spread</h1>
-  <p class="page-sub">Weekly SPY put credit spread. Entered Friday before the cash close when SPY is above its 200-day average, VIX is under 25, and VIX is under VIX3M. Settled at the next Friday close. No broker, no live orders.</p>
+  <p class="page-sub">Weekly SPY put credit spread, rules v2. Entered Friday before the cash close when SPY is above its 100-day average, VIX is under 25 and VIX/VIX3M is under 0.9. Sell the put 0.8σ below SPY, buy the put 2σ below. Bought back at the close of any day SPY closes under the short strike, otherwise settled at the next Friday close. No broker, no API keys, no live orders.</p>
   <div class="banner" id="riskNote">Paper trading only. Small wins, large capped losses. Loading the backtest caveats…</div>
 
   <section class="panel" aria-labelledby="hbTitle">
@@ -88,10 +88,22 @@ label.f input{background:var(--panel2);color:var(--text);border:1px solid var(--
   </section>
 
   <section class="panel">
-    <h2>Backtest · contango filter · SPY · 2% risk</h2>
+    <h2>Backtest · v2 rules · SPY · 2% risk · Sep 2009 – Nov 2026</h2>
     <div class="kpi-row" id="bt"></div>
     <div class="eq" id="eq" role="img" aria-label="Backtest equity curve"></div>
     <p class="muted" id="btNote" style="font-size:12px"></p>
+    <h3 style="margin-top:16px">Old rules vs new rules</h3>
+    <div class="table-wrap"><table class="inst" id="btCompare"></table></div>
+    <p class="muted" id="btMethod" style="font-size:12px"></p>
+    <h3 style="margin-top:16px">By year (v2)</h3>
+    <div class="table-wrap"><table class="inst" id="btYears"></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>ML data and shadow model</h2>
+    <div class="kpi-row" id="mlKpis"></div>
+    <p class="muted" id="mlNote" style="font-size:12px"></p>
+    <div class="table-wrap"><table class="inst" id="mlWeights"></table></div>
   </section>
 </main>
 <script src="/box.js"></script>
