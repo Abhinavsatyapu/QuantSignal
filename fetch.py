@@ -27,7 +27,12 @@ def cboe(name):
 jobs = {"spy": [lambda: yahoo("SPY"), lambda: stooq("spy.us")],
         "qqq": [lambda: yahoo("QQQ"), lambda: stooq("qqq.us")],
         "vix": [lambda: cboe("VIX"), lambda: yahoo("%5EVIX")],
-        "vix3m": [lambda: cboe("VIX3M"), lambda: yahoo("%5EVIX3M")]}
+        "vix3m": [lambda: cboe("VIX3M"), lambda: yahoo("%5EVIX3M")],
+        "vxn": [lambda: cboe("VXN"), lambda: yahoo("%5EVXN")],
+        "rvx": [lambda: cboe("RVX"), lambda: yahoo("%5ERVX")],
+        "iwm": [lambda: yahoo("IWM"), lambda: stooq("iwm.us")],
+        "dia": [lambda: yahoo("DIA"), lambda: stooq("dia.us")],
+        "vxd": [lambda: cboe("VXD"), lambda: yahoo("%5EVXD")]}
 for name, srcs in jobs.items():
     for i, f in enumerate(srcs):
         try:
