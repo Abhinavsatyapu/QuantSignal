@@ -209,7 +209,7 @@ async function cycle(log) {
       while (i < syms.length) {
         const s = syms[i++];
         try {
-          const [mb, h] = await Promise.all([terrain.minuteBars(s, 230e3), history(s, p.day).catch(e => { errors[s] = "history: " + e.message; return null; })]);
+          const [mb, h] = await Promise.all([terrain.minuteBars(s, 55e3), history(s, p.day).catch(e => { errors[s] = "history: " + e.message; return null; })]);
           const of = orderflow(s, mb, h, p.mins);
           if (of.cand) rows.push(of.cand);
         } catch (e) { errors[s] = e.message; }
@@ -224,14 +224,15 @@ async function cycle(log) {
 function start(log) {
   const tick = () => cycle(log).catch(e => log && log("flow: " + e.message));
   setTimeout(tick, 40e3);
-  setInterval(tick, 2 * 60e3).unref();
+  setInterval(tick, 60e3).unref();
 }
 
 async function snapshot(view, symbol) {
   const p = nyParts(Date.now());
   const sym = String(symbol || "").toUpperCase() || (scan.rows.find(r => r.symbol !== "SPY" && r.symbol !== "QQQ") || {}).symbol || "SPY";
   let mb = null, h = null, err = null;
-  try { mb = await terrain.minuteBars(sym, 110e3); } catch (e) { err = "1-minute bars: " + e.message; }
+  if (view === "walls") await Promise.race([require("./zone").pollOne(sym).catch(() => {}), new Promise(r => setTimeout(r, 12000))]);
+  try { mb = await terrain.minuteBars(sym, 50e3); } catch (e) { err = "1-minute bars: " + e.message; }
   if (view !== "walls") { try { h = await history(sym, p.day); } catch (e) { err = (err ? err + " · " : "") + "5-minute history: " + e.message; } }
   const nowMins = p.regular ? p.mins : 960;
   const base = { paper: true, orders: false, clock: p, symbol: sym, error: err, scanAt: scan.at, gates: GATE,

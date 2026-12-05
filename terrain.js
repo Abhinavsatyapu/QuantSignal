@@ -82,10 +82,15 @@ async function getJson(url) {
 function etMins(ms) { const p = nyParts(ms); return p.mins; }
 
 // 1-minute bars incl. pre-market. Cached per symbol for `ttl` ms.
+let yahooPause = 0;
 async function minuteBars(sym, ttl) {
   const c = bars[sym], day = nyParts(Date.now()).day;
   if (c && c.day === day && Date.now() - c.at < ttl) return c;
-  const j = await getJson(YAHOO + encodeURIComponent(sym) + "?range=1d&interval=1m&includePrePost=true");
+  // Throttled by Yahoo: keep serving the last good bars (marked stale) instead of going blank.
+  if (Date.now() < yahooPause) { if (c) return { ...c, stale: true }; throw new Error("Yahoo is rate-limiting; retrying shortly"); }
+  let j;
+  try { j = await getJson(YAHOO + encodeURIComponent(sym) + "?range=1d&interval=1m&includePrePost=true"); }
+  catch (e) { if (/429/.test(e.message)) yahooPause = Date.now() + 90e3; if (c) return { ...c, stale: true }; throw e; }
   const r = j.chart && j.chart.result && j.chart.result[0];
   if (!r || !r.timestamp) throw new Error("no 1-minute bars");
   const q = r.indicators.quote[0];
@@ -126,10 +131,10 @@ async function cycle(log) {
   // Before 10:31 every name is scanned for a push (bars every 3 min); after that only open ignitions are followed.
   const scan = p.mins <= M.PUSH_BY + 1 ? syms : Object.keys(day).filter(s => !day[s].forward || !day[s].forward.final);
   let spy = null;
-  try { spy = await minuteBars("SPY", 150e3); } catch (e) { S.errors.SPY = e.message; }
+  try { spy = await minuteBars("SPY", 55e3); } catch (e) { S.errors.SPY = e.message; }
   const spyAt = spy && spy.open > 0 ? m => { const b = spy.bars.filter(x => x.mins <= m).at(-1); return b ? (b.close / spy.open - 1) * 100 : null; } : null;
   await pool(scan, 4, async sym => {
-    const mb = await minuteBars(sym, p.mins <= M.PUSH_BY + 1 ? 170e3 : 280e3);
+    const mb = await minuteBars(sym, 55e3);
     if (mb.open > 0 && mb.prevClose > 0 && !S.gaps[sym]) S.gaps[sym] = { open: mb.open, prevClose: mb.prevClose, gap: (mb.open / mb.prevClose - 1) * 100 };
     let rec = day[sym];
     if (!rec) {
@@ -191,7 +196,7 @@ async function start(log) {
     } catch (e) { if (log) log("terrain store: " + e.message); }
     const tick = () => cycle(log).catch(e => log && log("terrain: " + e.message));
     setTimeout(tick, 20e3);
-    setInterval(tick, 2 * 60e3).unref();              // every 2 minutes
+    setInterval(tick, 60e3).unref();                  // every 60 seconds
   })();
   return ready;
 }
@@ -253,7 +258,12 @@ function blocks(list, size) {
 async function snapshot(symbol) {
   const p = nyParts(Date.now());
   const sym = String(symbol || "").toUpperCase();
-  if (sym && S.books[sym] && !bars[sym]) { try { await minuteBars(sym, 120e3); } catch (e) { S.errors[sym] = e.message; } }
+  if (sym) {
+    // The ticker on screen: fresh option book and 1-minute bars every 60 s (bounded wait so the page never hangs).
+    const zone = require("./zone");
+    await Promise.race([zone.pollOne(sym).catch(e => { S.errors[sym] = "chain: " + e.message; }), new Promise(r => setTimeout(r, 12000))]);
+    try { await minuteBars(sym, 50e3); } catch (e) { S.errors[sym] = e.message; }
+  }
   const board = Object.keys(S.books).map(boardRow).filter(Boolean).sort((a, b) => Math.abs(b.gap || 0) - Math.abs(a.gap || 0) || b.book - a.book);
   const today = Object.values(S.ign[S.day] || {}).sort((a, b) => a.push.mins - b.push.mins);
   return {

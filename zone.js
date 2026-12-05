@@ -153,6 +153,20 @@ async function chainYahoo(t) {
   if (legs.filter(l => l.oi > 0).length < 4) throw new Error("Yahoo chain too thin");
   return { S: o.spot, legs, quoteTime: new Date().toISOString(), source: (o.source || "yahoo") + " · nearest expiry only" };
 }
+// On-demand poll for the ticker a page is showing: at most once per 55 s per ticker, same hooks as the pass.
+const lastOne = {};
+async function pollOne(t) {
+  t = String(t || "").toUpperCase(); if (!t) return null;
+  if (lastOne[t] && Date.now() - lastOne[t].at < 55e3) return lastOne[t].p;
+  const p = (async () => {
+    const ch = await chainYahoo(t);
+    if (chainHook) { try { chainHook({ symbol: t, spot: ch.S, today: nyNow().day, source: ch.source, legs: ch.legs.map(o => ({ cp: o.cp, K: o.K, exp: o.exp, expIso: new Date(o.exp).toISOString().slice(0, 10), oi: o.oi, vol: o.vol || 0, mid: o.mid, iv: o.iv, gamma: o.g })) }, nyNow()); } catch {} }
+    return ch.source;
+  })();
+  lastOne[t] = { at: Date.now(), p };
+  p.catch(() => { delete lastOne[t]; });
+  return p;
+}
 async function gexFor(t, withFlip = true, spot) {
   let ch;
   if (hasAlpaca()) ch = await chainAlpaca(t, spot);
@@ -389,4 +403,4 @@ function snapshot() {
            store: store.mode(), ages: Object.fromEntries(Object.entries(cache.at).map(([k, v]) => [k, v ? Math.round((Date.now() - v) / 1000) : null])), errors: cache.err,
            scheduled, loading: { credit: !!running.credit, breadth: !!running.breadth, gamma: booting || !!running.gamma } };
 }
-module.exports = { start, snapshot, setChainHook, setDoneHook, _test: { credit, breadth, gamma, gexFor, legs, swing, bsGamma, parseOcc, dial, econ, gammaTtl, refreshDue, HOLD_MS, TTL } };
+module.exports = { pollOne, start, snapshot, setChainHook, setDoneHook, _test: { credit, breadth, gamma, gexFor, legs, swing, bsGamma, parseOcc, dial, econ, gammaTtl, refreshDue, HOLD_MS, TTL } };

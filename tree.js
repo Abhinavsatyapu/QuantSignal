@@ -90,7 +90,7 @@ async function cycle(log) {
   const live = { day: p.day, qqq: q, rows: [], through: Math.min(p.mins, 959) };
   for (const sym of TICKERS) {
     try {
-      const [d, mb] = await Promise.all([daily(sym), terrain.minuteBars(sym, 110e3)]);
+      const [d, mb] = await Promise.all([daily(sym), terrain.minuteBars(sym, 55e3)]);
       const prior = d.filter(b => b.d < p.day).at(-1);
       const gate = gateOf(q, mb.open, prior && prior.h);
       const swing = swingBp(d, p.day);
@@ -149,7 +149,7 @@ async function start(log) {
   ready = (async () => {
     try { const c = await store.loadCache(); const d = c.tree && c.tree.data; if (d) { S.forward = d.forward || []; S.shadow = d.shadow || []; S.engineSince = d.engineSince || null; } } catch {}
     const tick = () => cycle(log).catch(e => log && log("tree: " + e.message));
-    setTimeout(tick, 60e3); setInterval(tick, 2 * 60e3).unref();
+    setTimeout(tick, 60e3); setInterval(tick, 60e3).unref();
   })();
   return ready;
 }

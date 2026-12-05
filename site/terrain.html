@@ -145,7 +145,7 @@ function render(d) {
     <span>session <b>${esc(d.day || "—")}</b></span><span>last cycle <b>${esc(stamp(d.lastCycle))}</b>${fresh != null && fresh > 6 && d.clock && d.clock.regular ? ' <span class="warn">(stale ' + fresh + ' min)</span>' : ""}</span>
     <span>market <b>${d.clock && d.clock.regular ? "open" : d.clock && d.clock.extended ? "extended" : "closed"}</b></span>
     <label>focus <input id="sym" value="${esc(f ? f.symbol : focus)}"></label><button id="go">go</button>
-    <span class="dim">page re-reads every 60 s · server every 2 min</span>
+    <span class="dim">page and server both update every 60 s</span>
   </div>
   ${d.error ? `<div class="banner">${esc(d.error)}</div>` : ""}
   ${!board.length ? '<div class="banner">No option books yet this session. Books fill as the chain monitor polls (every 5 min 09:25–10:40 ET, then every 15 min).</div>' : ""}

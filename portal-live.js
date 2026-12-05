@@ -285,8 +285,8 @@ function start(log) {
   if (!state.data) store.loadCache().then(c => { if (!state.data && c["portal-snapshot"] && c["portal-snapshot"].data) { state.data = c["portal-snapshot"].data; state.at = 0; if (log) log("keyless portal: restored last pass from postgres"); } }).catch(() => {});
   const tick = () => refresh().then(() => log && log("keyless portal refreshed")).catch(e => log && log("keyless portal: " + e.message));
   tick();
-  // Every 2 minutes while US stocks trade (04:00–20:00 ET), every 10 minutes otherwise.
+  // Every 60 seconds while US stocks trade (04:00–20:00 ET), every 10 minutes otherwise.
   let last = Date.now();
-  setInterval(() => { const gap = marketHours() ? 2 * 60e3 : 10 * 60e3; if (Date.now() - last >= gap - 5e3) { last = Date.now(); tick(); } }, 60e3).unref();
+  setInterval(() => { const gap = marketHours() ? 60e3 : 10 * 60e3; if (Date.now() - last >= gap - 5e3) { last = Date.now(); tick(); } }, 60e3).unref();
 }
 module.exports = { start, refresh, snapshot, _assemble: assemble };

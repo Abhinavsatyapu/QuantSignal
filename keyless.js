@@ -361,7 +361,7 @@ async function nasdaqOptions(symbol) {
 // Full book: every strike and every expiry for the next 45 days (Nasdaq, one request per asset class).
 // Used for dealer-gamma maps, walls and the flip, which need the whole book, not one expiry.
 async function optionsBook(symbol, days = 45) {
-  return cached("book:" + symbol, 3 * 60e3, async () => {
+  return cached("book:" + symbol, 50e3, async () => {
     const t0 = Date.now(), from = new Date(Date.now() - 864e5).toISOString().slice(0, 10), to = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
     let last;
     for (const asset of assetClasses(symbol)) {
