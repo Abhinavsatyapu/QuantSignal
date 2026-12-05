@@ -59,7 +59,6 @@ footer{max-width:1240px;margin:0 auto;padding:0 22px 40px;color:#5d6678;font-siz
 </div></header>
 <main>
   <div class="intro"><span class="pill live">LIVE</span> opens now · <span class="pill plan">PLANNED</span> being rebuilt · <b id="count"></b></div>
-  <section id="stratToday"><h2>Paper strategies today <span>automated · every 5 min</span></h2><div class="strat-grid" id="strategyCardList"><p style="color:var(--muted)">Loading…</p></div></section>
   <div id="sections"></div>
   <p class="empty" id="empty">No dashboard matches that search.</p>
 </main>
@@ -138,6 +137,5 @@ document.getElementById('q').addEventListener('input', e => {
   document.getElementById('empty').style.display = shown ? 'none' : 'block';
 });
 </script>
-<script src="/strategy-cards.js"></script>
 </body>
 </html>
