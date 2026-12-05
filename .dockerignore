@@ -4,6 +4,7 @@ node_modules
 data/*
 !data/reference
 !data/box
+!data/pullback
 logs
 screenshots
 original
