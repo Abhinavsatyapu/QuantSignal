@@ -27,7 +27,7 @@ const SECTORS = [
   ["Financial Services", "XLF", "JPM BAC WFC GS MS V MA BLK"],
   ["Crypto & Digital Assets", "IBIT", "COIN MSTR MARA RIOT HOOD CLSK"],
 ].map(([name, etf, m]) => ({ name, etf, members: m.split(" ") }));
-const INDUSTRIES = Object.entries({ SMH: "Semiconductors", IGV: "Software", XBI: "Biotech", XPH: "Pharma", IHI: "Medical Devices", ITA: "Aerospace & Defense",
+const INDUSTRIES = ({ SMH: "Semiconductors", IGV: "Software", XBI: "Biotech", XPH: "Pharma", IHI: "Medical Devices", ITA: "Aerospace & Defense",
   KRE: "Regional Banks", KIE: "Insurance", REM: "Mortgage REITs", XHB: "Homebuilders", XRT: "Retail", JETS: "Airlines", TAN: "Solar", URA: "Uranium",
   COPX: "Copper Miners", GDX: "Gold Miners", SIL: "Silver Miners", XME: "Metals & Mining", LIT: "Lithium & Battery", XOP: "Oil & Gas E&P", OIH: "Oil Services",
   AMLP: "Midstream", IYT: "Transportation", PAVE: "Infrastructure", HACK: "Cybersecurity", SKYY: "Cloud", FDN: "Internet", BOTZ: "Robotics & AI",
@@ -127,7 +127,7 @@ async function macro() {
   for (const [st, w] of Object.entries(W)) { const g = board.filter(b => b.stage === st); for (const b of g) alloc.push({ sector: b.sector, etf: b.etf, stage: st, pct: r2(w / g.length), usd: Math.round(1000 * w / g.length) }); }
   const cash = 100 - alloc.reduce((s, a) => s + a.pct, 0);
   const v = { at: new Date().toISOString(), regime, why, breadth: r2(breadth), breadth5: r2(breadth5), dispersion: r2(disp), dispPct: r2(dispPct), vix: r2(vix), universe: names.length,
-    sectors, rotIn, rotOut, emerging, breakouts: breakouts.slice(0, 25), board, ledger: ledger.slice(0, 60), alloc, cash: r2(cash), m2: await m2(), source: "Yahoo spark daily closes + Yahoo v7 quotes" };
+    sectors, rotIn, rotOut, emerging, breakouts: breakouts.slice(0, 25), board, ledger: ledger.slice(0, 60), alloc, cash: r2(cash), m2: await Promise.race([m2(), new Promise(r => setTimeout(() => r({ ok: false, error: "FRED M2 still loading (slow upstream) — shown on the next refresh." }), 6000))]), source: "Yahoo spark daily closes + Yahoo v7 quotes" };
   macroMemo = { at: Date.now(), v }; return v;
 }
 async function m2() { try { const f = await keyless.fred("M2SL"); const rows = f.rows || []; if (rows.length < 14) throw new Error("short"); const L = rows.at(-1), y = rows.at(-13), m = rows.at(-2); const hi = Math.max(...rows.slice(-36).map(r => r.v));
@@ -135,7 +135,7 @@ async function m2() { try { const f = await keyless.fred("M2SL"); const rows = f
 
 // ---------- macro blocks ----------
 async function blocks() {
-  const cl = await closes(MACRO, "1y"); const [ust, mm] = await Promise.all([keyless.treasury().catch(() => null), m2()]);
+  const cl = await closes(MACRO, "1y"); const [ust, mm] = await Promise.all([keyless.treasury().catch(() => null), Promise.race([m2(), new Promise(r => setTimeout(() => r({ ok: false, error: "FRED M2 still loading (slow upstream) — shown on the next refresh." }), 6000))])]);
   const C = s => cl[s] && cl[s].c, T = s => cl[s] && cl[s].t.at(-1);
   const chg = (s, n, back = 0) => { const c = C(s); return c ? ret(c, n, c.length - 1 - back) : null; };
   const bp = (s, n, back = 0) => { const c = C(s); if (!c) return null; const i = c.length - 1 - back; return (c[i] - c[i - n]) * 100; };   // Yahoo yield indices are in %; ×100 = bp
