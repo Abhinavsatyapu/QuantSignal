@@ -24,10 +24,13 @@
   TM.state = { lastOk: 0, lastTry: 0, fail: 0, session: null, source: "" };
   TM.report = (ok, at, session) => { TM.state.lastTry = Date.now(); if (ok) { TM.state.lastOk = at ? Date.parse(at) || Date.now() : Date.now(); TM.state.fail = 0; if (session) TM.state.session = session; } else TM.state.fail++; paint(); };
   TM.fetchJson = async (url, ms = 25000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: c.signal }); if (r.status === 401) { location.href = "/"; throw new Error("signed out"); } if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); } finally { clearTimeout(t); } };
-  TM.poll = (fn, opts = {}) => { const j = { fn, busy: false }; jobs.push(j); run(j); if (!started) { started = true; setInterval(tick, 1000); document.addEventListener("visibilitychange", () => { if (!document.hidden) { nextAt = Date.now(); tick(); } }); } return j; };
+  TM.poll = (fn, opts = {}) => { const j = { fn, busy: false, every: opts.every || 0, next: 0 }; jobs.push(j); run(j); if (!started) { started = true; setInterval(tick, 1000); document.addEventListener("visibilitychange", () => { if (!document.hidden) { nextAt = Date.now(); tick(); } }); } return j; };
   function run(j) { if (j.busy) return; j.busy = true; Promise.resolve().then(j.fn).catch(() => {}).finally(() => { j.busy = false; }); }
-  function tick() { if (document.hidden) return; if (Date.now() >= nextAt) { nextAt = Date.now() + INTERVAL; jobs.forEach(run); } paintCountdown(); }
-  TM.refreshNow = () => { nextAt = Date.now() + INTERVAL; jobs.forEach(run); };
+  function tick() { if (document.hidden) return; const now = Date.now(); jobs.forEach(j => { if (j.every && now >= (j.next || 0)) { j.next = now + j.every; run(j); } });
+    if (now >= nextAt) { nextAt = now + INTERVAL; jobs.forEach(j => { if (!j.every) run(j); }); } paintCountdown(); }
+  TM.refreshNow = () => { nextAt = Date.now() + INTERVAL; jobs.forEach(j => { if (j.every) j.next = Date.now() + j.every; run(j); }); };
+  // Crypto trades 24/7 and prints every few seconds: ticker pages for -USD pairs and the tape's crypto re-read every 5 s.
+  TM.cryptoTimer = (fn, isCrypto) => { let t = null; const arm = () => { clearTimeout(t); if (isCrypto()) t = setTimeout(async () => { if (!document.hidden) { try { await fn(); } catch (e) {} } arm(); }, 5000); }; arm(); };
   // ---- shell DOM ----
   const NAV = [["F1", "Dash", "/"], ["F2", "Early", "/early"], ["F3", "Flow", "/flow"], ["F4", "Risk", "/riskmon"], ["F5", "Map", "/map"], ["F6", "GEX", "/gex"], ["", "Macro", "/macro-blocks"], ["", "Gamma", "/zone"], ["", "Order flow", "/orderflow"], ["", "Strategies", "/contango-shield"], ["", "Planner", "/planner"], ["", "All pages", "/pages"]];
   const MENU = [["Terminal", [["Dashboard", "/"], ["Early-entry radar", "/early"], ["Options flow", "/flow"], ["Risk & model health", "/riskmon"]]],
@@ -51,13 +54,14 @@
     menu.innerHTML = '<div class="tm-menu-in">' + MENU.map(g => "<h4>" + g[0] + "</h4>" + g[1].map(l => '<a href="' + l[1] + '"' + (/^http/.test(l[1]) ? ' target="_blank" rel="noopener"' : "") + ">" + l[0] + "</a>").join("")).join("") + "</div>";
     document.body.appendChild(menu);
     const dq = document.createElement("div"); dq.className = "tm-dq";
-    dq.innerHTML = "<b>DATA QUALITY</b> Quotes: Yahoo Finance consolidated, seconds-lag (tagged <span class=\"dly\">DLY</span> when the exchange feed is delayed, e.g. VIX/indices ~15 min) · Options flow: Nasdaq chain, delayed ~15 min, cached ≤3 min · Daily candles/levels: completed bars + live quote · Treasury/FRED: end-of-day · Not tick data, not investment advice.";
+    dq.innerHTML = "<b>DATA QUALITY</b> Quotes: Yahoo Finance; US stocks/ETFs/crypto seconds-lag, incl. pre-/after-hours prints; the <span class=\"dly\">D#</span> tag is the age in minutes of the last print (VIX/indices ~15 min, futures/dollar ~10 min) · Options flow: Nasdaq chain, delayed ~15 min, cached ≤3 min · Daily candles/levels: completed bars + live quote · Treasury/FRED: end-of-day · Not tick data, not investment advice.";
     document.body.appendChild(dq);
     $("#tm-menu-b").onclick = () => menu.classList.add("on"); menu.onclick = e => { if (e.target === menu) menu.classList.remove("on"); };
     initCmd(); setInterval(paintClock, 1000); paintClock(); paint();
     document.addEventListener("keydown", e => { if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#tm-cmd").focus(); $("#tm-cmd").select(); } if (e.key === "Escape") { menu.classList.remove("on"); $("#tm-cmd").blur(); } const fk = /^F([1-9])$/.exec(e.key), nv = fk && NAV.find(n => n[0] === e.key); if (nv && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); location.href = nv[2]; } });
     // a page that is not a native terminal page gets its own tape feed
     TM.poll(tapeJob);
+    TM.cryptoTimer(async () => { try { const d = await TM.fetchJson("/api/t/tape"); if ((d.quotes || []).some(q => q && /-USD$/.test(q.s))) { lastTapeFeed = Date.now(); drawTape(d.quotes); } } catch (e) {} }, () => true);
   }
   let lastTapeFeed = 0;
   TM.setTape = quotes => { lastTapeFeed = Date.now(); drawTape(quotes); };

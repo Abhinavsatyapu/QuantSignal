@@ -36,12 +36,12 @@
   async function stop() { if (!S.online) return; if (!confirm("STOP the grid bot? (its own stop routine runs; open orders are handled by the bot)")) return; try { const r = await fetch(API + "/stop", { method: "POST" }); const d = await r.json().catch(() => ({})); alert(r.ok ? "Stop sent." : "Bot refused: " + (d.error || r.status)); loadBot(); } catch (e) { alert(e.message); } }
   async function loadBot() {
     try {
-      const r = await fetch(API + "/status", { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 503 ? " (bot host suspended or asleep)" : "")); const b = await r.json(); S.bot = b; S.online = true;
+      const r = await fetch(API + "/status", { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status + (r.status === 503 ? " (awaiting bot host + Binance keys)" : "")); const b = await r.json(); S.bot = b; S.online = true;
       $("#gb-status").innerHTML = '<span class="dot ' + (b.running ? "ok" : "stale") + '"></span> BOT BACKEND ONLINE · ' + (b.running ? '<b class="up">RUNNING</b>' : '<b class="am">IDLE</b>');
       drawBot(); const rep = await fetch(API + "/report?period=" + S.period).then(x => x.json()).catch(() => null); drawRts(rep);
     } catch (e) {
-      S.online = false; S.bot = null; $("#gb-status").innerHTML = '<span class="dot err"></span> BOT BACKEND OFFLINE — ' + esc(e.message) + '. Market panels stay live; Start/Stop disabled.';
-      ["gstats", "ghedge", "glog", "gacct"].forEach(id => U.put(id, '<div class="err">Bot backend offline (' + esc(e.message) + "). The bot server (unchanged grid-bot code) must be running and GRIDS_URL / GRIDS_PORTAL_KEY set on this portal.</div>", null, false));
+      S.online = false; S.bot = null; $("#gb-status").innerHTML = '<span class="dot err"></span> BOT OFFLINE — ' + esc(e.message) + '. Market panels stay live; Start/Stop disabled.';
+      ["gstats", "ghedge", "glog", "gacct"].forEach(id => U.put(id, '<div class="err">Bot backend offline (' + esc(e.message) + "). Awaiting the bot host and its Binance keys: once the host is running and linked, this panel fills in automatically. <a href=\"/grids/\" style=\"color:var(--tm-amber2)\">Open the Grid Bot console ▸</a></div>", null, false));
       U.put("grts", '<div class="err">No report while the bot backend is offline.</div>', null, false);
     }
     $("#gb-start").disabled = !S.online || (S.bot && S.bot.running); $("#gb-stop").disabled = !S.online || !(S.bot && S.bot.running);

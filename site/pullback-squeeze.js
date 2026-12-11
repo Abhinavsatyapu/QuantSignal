@@ -18,23 +18,6 @@
   function kpis(el, items) {
     el.innerHTML = items.map((it) => `<article class="kpi"><div class="k">${esc(it.k)}</div><div class="v ${it.c || ''}">${esc(it.v)}</div>${it.d ? `<div class="d">${esc(it.d)}</div>` : ''}</article>`).join('');
   }
-  function drawEquity(points) {
-    const host = $('eq');
-    if (!points || points.length < 2) { host.innerHTML = '<p class="muted" style="padding:12px">No curve.</p>'; return; }
-    const w = 760, h = 220, pad = 28;
-    const ys = points.map((p) => p.equity);
-    const min = Math.min(...ys), max = Math.max(...ys);
-    const x = (i) => pad + (i / (points.length - 1)) * (w - pad * 2);
-    const y = (v) => pad + (1 - (v - min) / ((max - min) || 1)) * (h - pad * 2);
-    const d = points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.equity).toFixed(1)).join(' ');
-    const last = points[points.length - 1];
-    host.innerHTML = `<svg viewBox="0 0 ${w} ${h}"><title>Equity multiple ${esc(points[0].date)} to ${esc(last.date)}</title>
-      <path d="${d}" fill="none" stroke="#5b9dff" stroke-width="2"/>
-      <text x="${pad}" y="16" fill="#7f8eab" font-size="11">${esc(max.toFixed(3))}×</text>
-      <text x="${pad}" y="${h - 8}" fill="#7f8eab" font-size="11">${esc(points[0].date)}</text>
-      <text x="${w - 150}" y="${h - 8}" fill="#7f8eab" font-size="11">${esc(last.date)} · ${esc(last.equity.toFixed(3))}×</text></svg>`;
-  }
-
   function render(d) {
     $('note').textContent = d.note || '';
     const lr = d.lastRun || {};
@@ -71,7 +54,7 @@
     kpis($('stats'), [
       { k: 'Closed trades', v: String(st.closed || 0), d: (st.stops || 0) + ' stopped' },
       { k: 'Win rate', v: st.closed ? rate(st.winRate) : '—' },
-      { k: 'Profit factor', v: st.profitFactor != null ? num(st.profitFactor, 2) : '—', d: 'backtest v2: ' + num(d.backtest && d.backtest.v2 && d.backtest.v2.profitFactor, 2) },
+      { k: 'Profit factor', v: st.profitFactor != null ? num(st.profitFactor, 2) : '—' },
       { k: 'P&L', v: usd(st.pnl || 0), c: cls(st.pnl) },
       { k: 'Max drawdown', v: pct(st.maxDdPct || 0, 1), c: 'neg', d: 'on $240k' },
     ]);
@@ -92,26 +75,6 @@
     const closed = d.closed || [];
     $('closed').innerHTML = '<thead><tr><th>Stock</th><th>Bought</th><th class="num">Entry</th><th>Sold</th><th class="num">Exit</th><th>Why</th><th class="num">Return</th><th class="num">P&L</th></tr></thead><tbody>' +
       (closed.length ? closed.map((c) => `<tr><td class="mono">${esc(c.tkr)}</td><td class="mono">${esc(c.entryDate)}</td><td class="num">${esc(num(c.entry))}</td><td class="mono">${esc(c.exitDate)}</td><td class="num">${esc(num(c.exit))}</td><td>${esc(c.reason)}</td><td class="num ${cls(c.retPct)}">${esc(pct(c.retPct, 2))}</td><td class="num ${cls(c.pnl)}">${esc(usd(c.pnl))}</td></tr>`).join('') : '<tr><td colspan="8" class="muted">No closed paper trades yet.</td></tr>') + '</tbody>';
-
-    const bt = d.backtest || {};
-    const v2 = bt.v2 || {};
-    kpis($('bt'), [
-      { k: 'Trades', v: String(v2.trades || '—'), d: 'v2 rules' },
-      { k: 'Win rate', v: rate(v2.winRate) },
-      { k: 'Profit factor', v: num(v2.profitFactor, 2) },
-      { k: 'Per year', v: pct(v2.yearlyPct, 1), d: 'on $240k' },
-      { k: 'Max drawdown', v: pct(v2.maxDdPct, 1), c: 'neg' },
-      { k: 'Total P&L', v: usd(v2.totalPnl), c: cls(v2.totalPnl) },
-    ]);
-    drawEquity(bt.curve || []);
-    const row = (b, extra) => b ? `<tr><td>${esc(b.label)}${extra || ''}</td><td class="num">${esc(b.trades)}</td><td class="num">${esc(rate(b.winRate))}</td><td class="num">${esc(num(b.profitFactor, 2))}</td><td class="num">${esc(pct(b.yearlyPct, 1))}</td><td class="num neg">${esc(pct(b.maxDdPct, 1))}</td><td class="num">${b.train ? esc(num(b.train.pf, 2)) : '—'}</td><td class="num">${b.test ? esc(num(b.test.pf, 2)) + ' / ' + esc(pct(b.test['dd%'], 1)) : '—'}</td></tr>` : '';
-    $('btCompare').innerHTML = '<thead><tr><th>Version</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Profit factor</th><th class="num">Per year</th><th class="num">Max DD</th><th class="num">2010–17 PF</th><th class="num">2018–26 PF / DD (unseen)</th></tr></thead><tbody>' +
-      row(bt.v2, ' · <span class="gate on">PAPER</span>') + row(bt.v1) + row(bt.baseline) +
-      (bt.grokReported ? `<tr><td>Earlier report (2023–26 only)</td><td class="num">${esc(bt.grokReported.trades)}</td><td class="num">${esc(rate(bt.grokReported.winRate))}</td><td class="num">${esc(num(bt.grokReported.profitFactor, 2))}</td><td class="num">—</td><td class="num neg">${esc(pct(bt.grokReported.maxDdPct, 1))}</td><td class="num">—</td><td class="num">—</td></tr>` : '') + '</tbody>';
-    $('btMethod').textContent = (bt.method || '') + ' ' + ((bt.ml && bt.ml.note) || '');
-    const y1 = new Map(((bt.v1 && bt.v1.years) || []).map((y) => [y.year, y]));
-    $('btYears').innerHTML = '<thead><tr><th>Year</th><th class="num">v2 trades</th><th class="num">v2 P&L</th><th class="num">v1 P&L</th></tr></thead><tbody>' +
-      (v2.years || []).map((y) => `<tr><td>${esc(y.year)}</td><td class="num">${esc(y.trades)}</td><td class="num ${cls(y.pnl)}">${esc(usd(y.pnl))}</td><td class="num ${cls(y1.get(y.year) && y1.get(y.year).pnl)}">${esc(usd(y1.get(y.year) && y1.get(y.year).pnl))}</td></tr>`).join('') + '</tbody>';
 
     const mlv = d.ml || {};
     const mt = (mlv.model && mlv.model.test) || {};

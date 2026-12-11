@@ -66,29 +66,63 @@ ${msg ? `<p class="e">${msg}</p>` : ""}<button type="submit">SIGN IN ⏎</button
 
 
 // ---- Grids — Market making bot, served under /grids on the portal (portal sign-in, server-to-server key) ----
-const GRIDS_URL = (process.env.GRIDS_URL || "https://grids-market-making-bot.onrender.com").replace(/\/$/, ""), GRIDS_KEY = process.env.GRIDS_PORTAL_KEY || "";
+const GRIDS_URL = (process.env.GRIDS_URL || "").replace(/\/$/, ""), GRIDS_KEY = process.env.GRIDS_PORTAL_KEY || "";   // no default host: unset GRIDS_URL = offline console
 const GRIDS_SHIM = `<script>/* live updates by polling (the portal does not proxy websockets) */(function(){class PollWS{constructor(){this.readyState=0;this.seen=null;this.first=true;setTimeout(()=>{this.readyState=1;this.onopen&&this.onopen({});this.tick()},30)}
-async tick(){try{const s=await fetch('/grids/api/status',{cache:'no-store'});if(s.ok){const d=await s.json();this.onmessage&&this.onmessage({data:JSON.stringify({type:'state',data:d})})}
+async tick(){try{const s=await fetch('/grids/api/status?console=1',{cache:'no-store'});if(s.ok){const d=await s.json();this.onmessage&&this.onmessage({data:JSON.stringify({type:'state',data:d})})}
 const l=await fetch('/grids/api/logs',{cache:'no-store'});if(l.ok){const a=await l.json(),fresh=[];for(const e of a){if(this.seen&&e.ts===this.seen.ts&&e.msg===this.seen.msg)break;fresh.push(e)}if(a[0])this.seen=a[0];if(this.first){fresh.splice(40);this.first=false}
 fresh.reverse().forEach(e=>this.onmessage&&this.onmessage({data:JSON.stringify({type:'log',data:e})}))}}catch(e){}setTimeout(()=>this.tick(),document.hidden?10000:3000)}
 send(){}close(){}addEventListener(t,f){this['on'+t]=f}}window.WebSocket=PollWS;
 document.addEventListener('DOMContentLoaded',()=>{setTimeout(()=>{if(typeof refreshAccountPnl==='function')refreshAccountPnl();const src=document.getElementById('priceSource');if(typeof loadSymbols==='function'&&src)loadSymbols(src.value);},400);});})();</script>`;
+// Offline console: the full Grid Bot console UI, wrapped in the terminal header/nav, in an "awaiting bot host" state.
+const GRIDS_OFFLINE_STATE = { offline: true, running: false, lastPrice: null, entryPrice: null, upperLimit: null, lowerLimit: null, openOrders: [], fillHistory: [], completedRoundTrips: [], pendingRoundTrips: [],
+  stats: null, logsRecent: [], hedge: { enabled: false, spotInventory: null, currentShortQty: null, targetShortQty: null, lastCheckTs: null, lastRebalanceTs: null, symbol: null, log: [] } };
+function gridsOfflineReason() { return !GRIDS_KEY ? "The portal key for the bot host is not configured on this site." : !process.env.GRIDS_URL ? "The bot host address (GRIDS_URL) is not set yet." : "The bot host did not answer."; }
+function gridsOfflinePage() {
+  let html = fs.readFileSync(path.join(SITE, "grids-console.html"), "utf8");
+  html = html.replace(/(["'`])\/api\//g, "$1/grids/api/").replace("<head>", "<head>" + GRIDS_SHIM);
+  const banner = `<style>
+body{padding-top:0!important}#qs-grids-offline{margin:10px 14px 4px;border:1px solid #5a4310;background:#141005;color:#e8d9b0;padding:12px 16px;font:13px/1.5 "IBM Plex Sans",system-ui,sans-serif;border-radius:4px}
+#qs-grids-offline b{color:#ffb000;letter-spacing:.08em;font:600 12px "IBM Plex Mono",monospace}#qs-grids-offline ul{margin:6px 0 0 18px;padding:0}#qs-grids-offline li{margin:2px 0}
+#qs-grids-offline code{font:12px "IBM Plex Mono",monospace;color:#ffd479}#qs-grids-offline .ok{color:#1fc97f}#qs-grids-offline .no{color:#ffb648}
+</style><div id="qs-grids-offline" role="status"><b>GRID BOT · OFFLINE — AWAITING BOT HOST + BINANCE KEYS</b>
+<div>This is the full Grid Bot console. It is shown in a read-only standby state because the bot host is not connected: ${gridsOfflineReason()} Nothing here can start, stop or place orders while offline.</div>
+<ul><li>Portal link key: ${GRIDS_KEY ? '<span class="ok">configured</span>' : '<span class="no">not configured</span>'}</li>
+<li>Bot host address (GRIDS_URL): ${process.env.GRIDS_URL ? '<span class="ok">configured</span>' : '<span class="no">not set — add it on the site once the bot host is running</span>'}</li>
+<li>Binance API keys: stored only on the bot host, never on this site.</li></ul>
+<div style="margin-top:6px">Once the bot host is running with the same portal key and its Binance keys, and GRIDS_URL points to it, this page connects automatically with no code changes. The market panels on <a href="/gridbot" style="color:#ffb648">/gridbot</a> already use Binance public market data.</div></div>`;
+  html = html.replace(/<body([^>]*)>/, '<body$1 class="tm-native">' + banner);
+  if (!html.includes("tm-skin.css")) html = html.replace("</head>", '<link rel="stylesheet" href="/tm-skin.css"><meta name="theme-color" content="#050505"></head>');
+  if (!html.includes("tm-shell.js")) html = html.replace("</body>", '<script src="/tm-shell.js"></script><script>(function(){const f=()=>{["startBtn","stopBtn","acctRefreshBtn"].forEach(id=>{const b=document.getElementById(id);if(b){b.disabled=true;b.title="Offline: bot host not connected";b.style.pointerEvents="none";b.style.opacity=".45";b.style.cursor="not-allowed"}});const st=document.getElementById("statusText");if(st)st.textContent="Offline · awaiting bot host";const lf=document.getElementById("logFeed");if(lf&&!lf.children.length)lf.innerHTML=\'<div style="opacity:.7;padding:8px">No log — bot host not connected.</div>\';};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",f);else f();})();</script></body>');
+  return html;
+}
+function gridsOfflineApi(req, res, sub, url) {
+  const json = (code, o) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(o)); };
+  if (req.method !== "GET") return json(503, { ok: false, offline: true, error: "Grid bot offline — awaiting bot host + Binance keys. Nothing was sent." });
+  if (sub === "/api/status" && !url.searchParams.has("console")) return json(503, { offline: true, error: "Grid bot offline — awaiting bot host + Binance keys" });   // /gridbot console
+  if (sub === "/api/status") return json(200, GRIDS_OFFLINE_STATE);
+  if (sub === "/api/logs") return json(200, []);
+  if (sub === "/api/account") return json(200, { offline: true, error: "offline" });
+  return json(200, { offline: true });
+}
 async function gridsProxy(req, res, url) {
   const sub = url.pathname.slice("/grids".length) || "/";
-  if (!GRIDS_KEY) { res.writeHead(503, { "Content-Type": "text/html; charset=utf-8" }); return res.end('<p style="font:15px system-ui;padding:20px">Grids is not linked yet: set the same <b>GRIDS_PORTAL_KEY</b> on this service and on grids-market-making-bot in Render.</p>'); }
-  if (!(sub === "/" || sub === "/index.html" || sub.startsWith("/api/"))) { res.writeHead(404); return res.end(); }
+  const isPage = sub === "/" || sub === "/index.html";
+  if (!(isPage || sub.startsWith("/api/"))) { res.writeHead(302, { Location: "/grids/" }); return res.end(); }
+  const offline = () => { if (isPage) { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); return res.end(gridsOfflinePage()); } return gridsOfflineApi(req, res, sub, url); };
+  if (!GRIDS_KEY || !process.env.GRIDS_URL) return offline();
   let body; if (req.method === "POST") { const chunks = []; for await (const c of req) { chunks.push(c); if (chunks.reduce((n, x) => n + x.length, 0) > 65536) { res.writeHead(413); return res.end(); } } body = Buffer.concat(chunks); }
   try {
-    const r = await fetch(GRIDS_URL + sub + url.search, { method: req.method, body, redirect: "manual", signal: AbortSignal.timeout(90000),
+    const r = await fetch(GRIDS_URL + sub + url.search, { method: req.method, body, redirect: "manual", signal: AbortSignal.timeout(20000),
       headers: { "x-portal-key": GRIDS_KEY, "content-type": req.headers["content-type"] || "application/json", ...(req.headers["x-gb"] ? { "x-gb": req.headers["x-gb"] } : {}) } });
     const type = r.headers.get("content-type") || "application/octet-stream", head = { "Content-Type": type, "Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN" };
+    if (r.status >= 500 || (isPage && !type.includes("text/html")) || r.status === 401 || r.status === 403 || r.status === 404) return offline();
     if (type.includes("text/html")) {
       let html = await r.text();
       html = html.replace(/(["'`])\/api\//g, "$1/grids/api/").replace("<head>", "<head>" + GRIDS_SHIM);
       res.writeHead(r.status, head); return res.end(html);
     }
     res.writeHead(r.status, head); res.end(Buffer.from(await r.arrayBuffer()));
-  } catch (e) { res.writeHead(502, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "Grids bot unreachable (it may be waking up — try again in a minute): " + e.message })); }
+  } catch (e) { return offline(); }
 }
 // short cache in front of the data service: fewer 429s, prices stay fresh (stream endpoints are never cached)
 const UP_TTL = [[/^\/api\/stocks$/, 10e3], [/^\/api\/news$/, 120e3], [/^\/api\/option-universe$/, 6 * 3600e3], [/^\/api\/hyperliquid$/, 15e3]];
@@ -154,7 +188,7 @@ async function proxy(req, res, url) {
 let newsCache = null;
 async function newsFeeds(req, res) {
   try {
-    if (!newsCache || Date.now() - newsCache.at > 10 * 60e3) newsCache = { at: Date.now(), body: await newsMod.load() };
+    if (!newsCache || Date.now() - newsCache.at > 60e3) newsCache = { at: Date.now(), body: await newsMod.load() };
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify(newsCache.body));
   } catch (e) {

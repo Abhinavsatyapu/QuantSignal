@@ -25,26 +25,6 @@
     el.innerHTML = items.map((it) => `<article class="kpi"><div class="k">${esc(it.k)}</div><div class="v ${it.c || ''}">${esc(it.v)}</div>${it.d ? `<div class="d">${esc(it.d)}</div>` : ''}</article>`).join('');
   }
 
-  function drawEquity(points) {
-    const host = $('eq');
-    if (!points || points.length < 2) { host.innerHTML = '<p class="muted" style="padding:12px">No curve.</p>'; return; }
-    const w = 760, h = 220, pad = 28;
-    const ys = points.map((p) => p.equity);
-    let min = Math.min(...ys), max = Math.max(...ys);
-    if (min === max) { min -= 0.01; max += 0.01; }
-    const x = (i) => pad + (i / (points.length - 1)) * (w - pad * 2);
-    const y = (v) => pad + (1 - (v - min) / (max - min)) * (h - pad * 2);
-    const d = points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.equity).toFixed(1)).join(' ');
-    const last = points[points.length - 1];
-    host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Equity from ${esc(points[0].date)} to ${esc(last.date)}, ending at ${esc(last.equity.toFixed(3))}">
-      <title>Compounded 2% risk equity ${esc(points[0].date)} to ${esc(last.date)}</title>
-      <path d="${d}" fill="none" stroke="#5b9dff" stroke-width="2"/>
-      <text x="${pad}" y="16" fill="#7f8eab" font-size="11">${esc(min.toFixed(3))}</text>
-      <text x="${pad}" y="${h - 8}" fill="#7f8eab" font-size="11">${esc(points[0].date)}</text>
-      <text x="${w - 120}" y="${h - 8}" fill="#7f8eab" font-size="11">${esc(last.date)} · ${esc(last.equity.toFixed(3))}</text>
-    </svg>`;
-  }
-
   function render(data) {
     $('riskNote').textContent = data.riskNote || '';
     const hb = data.heartbeat || {};
@@ -121,26 +101,6 @@
         const structure = pld.shortK ? `${pld.shortK}/${pld.longK} × ${pld.lots || 0}${pld.settle && pld.settle.early ? ' · early exit' : ''}` : '—';
         return `<tr><td class="mono">${esc(w.week)}</td><td>${esc(w.status)}</td><td class="mono">${esc(structure)}</td><td>${esc(pld.creditSource || '—')} ${pld.credit != null ? esc(num(pld.credit)) : ''}</td><td class="num ${cls(pnl)}">${pnl == null ? '—' : esc(usd(pnl))}</td><td class="num ${cls(cum[w.week])}">${esc(usd(cum[w.week] || 0))}</td><td>${esc(w.reason || pld.reason || '')}</td></tr>`;
       }).join('') : '<tr><td colspan="7" class="muted">No paper decisions yet.</td></tr>') + '</tbody>';
-
-    const bt = data.backtest || {};
-    kpis($('bt'), [
-      { k: 'Trades', v: String(bt.trades || '—'), d: (bt.first || '') + ' – ' + (bt.last || '') },
-      { k: 'Win rate', v: pct((bt.winRate || 0) * 100, 1) },
-      { k: 'Profit factor', v: bt.profitFactor != null ? num(bt.profitFactor, 2) : '—' },
-      { k: 'Max DD', v: pct(bt.maxDdPct, 1), c: 'neg', d: 'weekly closes, 2% risk' },
-      { k: 'Avg win', v: pct(bt.avgWinPct, 2), c: 'pos' },
-      { k: 'Avg loss', v: pct(bt.avgLossPct, 2), c: 'neg' },
-    ]);
-    drawEquity(bt.curve || []);
-    $('btNote').textContent = bt.curveNote || '';
-    const row = (b, extra) => b ? `<tr><td>${esc(b.label)}${extra || ''}</td><td class="num">${esc(b.trades)}</td><td class="num">${esc(pct((b.winRate || 0) * 100, 1))}</td><td class="num">${esc(num(b.profitFactor, 2))}</td><td class="num neg">${esc(pct(b.maxDdPct, 1))}</td><td class="num neg">${esc(pct(b.worstWeekPct, 2))}</td><td class="num">${esc(pct(b.cagrPct, 2))}</td><td class="num">${b.test ? esc(num(b.test.pf, 2)) + ' / ' + esc(pct(b.test['dd%'], 1)) : '—'}</td></tr>` : '';
-    $('btCompare').innerHTML = '<thead><tr><th>Version</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Profit factor</th><th class="num">Max DD</th><th class="num">Worst week</th><th class="num">Per year</th><th class="num">2018–26 PF / DD (unseen)</th></tr></thead><tbody>' +
-      row(bt.v2, ' · <span class="gate on">ACTIVE</span>') + row(bt.v2Skew) + row(bt.v1) +
-      (bt.grokReported ? `<tr><td>Earlier report (no costs)</td><td class="num">${esc(bt.grokReported.trades)}</td><td class="num">${esc(pct(bt.grokReported.winRate * 100, 1))}</td><td class="num">${esc(num(bt.grokReported.profitFactor, 2))}</td><td class="num neg">${esc(pct(bt.grokReported.maxDdPct, 1))}</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>` : '') + '</tbody>';
-    $('btMethod').textContent = bt.method || '';
-    const yrs = (bt.v2 && bt.v2.years) || [];
-    $('btYears').innerHTML = '<thead><tr><th>Year</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Return</th></tr></thead><tbody>' +
-      yrs.map((y) => `<tr><td>${esc(y.year)}</td><td class="num">${esc(y.trades)}</td><td class="num">${esc(pct(y.win * 100, 0))}</td><td class="num ${cls(y.retPct)}">${esc(pct(y.retPct, 2))}</td></tr>`).join('') + '</tbody>';
 
     const mlv = data.ml || {};
     const mt = (mlv.model && mlv.model.test) || {};

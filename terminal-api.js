@@ -19,13 +19,25 @@ const qcache = new Map(), scache = new Map();
 let inflight = null;
 async function yh(path) { const c = await keyless._yahooCrumb(); return J("https://query1.finance.yahoo.com" + path + (path.includes("?") ? "&" : "?") + "crumb=" + encodeURIComponent(c.crumb), 15000, { Cookie: c.cookie }, 2); }
 function normQuote(r) {
-  const last = num(r.regularMarketPrice), prev = num(r.regularMarketPreviousClose);
-  const ext = r.marketState === "PRE" || r.marketState === "PREPRE" ? { px: num(r.preMarketPrice), pct: num(r.preMarketChangePercent), tag: "PRE" }
-    : r.marketState === "POST" || r.marketState === "POSTPOST" || r.marketState === "CLOSED" ? { px: num(r.postMarketPrice), pct: num(r.postMarketChangePercent), tag: "POST" } : null;
-  return { s: r.symbol, name: r.shortName || r.longName || r.symbol, type: r.quoteType, last, prev, chg: num(r.regularMarketChange) ?? (last != null && prev ? last - prev : null),
-    pct: num(r.regularMarketChangePercent) ?? (last != null && prev ? (last / prev - 1) * 100 : null), open: num(r.regularMarketOpen), high: num(r.regularMarketDayHigh), low: num(r.regularMarketDayLow),
+  const reg = num(r.regularMarketPrice), prev = num(r.regularMarketPreviousClose);
+  const st = r.marketState;
+  const ext = st === "PRE" || st === "PREPRE" ? { px: num(r.preMarketPrice), pct: num(r.preMarketChangePercent), tag: "PRE", t: r.preMarketTime || null }
+    : st === "POST" || st === "POSTPOST" || st === "CLOSED" ? { px: num(r.postMarketPrice), pct: num(r.postMarketChangePercent), tag: "POST", t: r.postMarketTime || null } : null;
+  // Freshest print: in pre-/after-hours (and overnight, state CLOSED) use the extended-hours trade when it is newer than the regular-session print.
+  const useExt = !!(ext && ext.px > 0 && ext.t && (!r.regularMarketTime || ext.t > r.regularMarketTime));
+  const last = useExt ? ext.px : reg;
+  const tSec = useExt ? ext.t : r.regularMarketTime;
+  const crypto = r.quoteType === "CRYPTOCURRENCY";
+  // Delay badge = measured age of the displayed print. Yahoo's exchangeDataDelayedBy flag says 15–20 for US stocks/ETFs
+  // whose prints are seconds old, so it is only a fallback when the print has no timestamp.
+  let dly = num(r.exchangeDataDelayedBy) || 0;
+  if (tSec) { const age = (Date.now() / 1000 - tSec) / 60; dly = age < 3 ? 0 : Math.min(dly || 99, Math.round(age)); if (age >= 3 && !num(r.exchangeDataDelayedBy)) dly = Math.round(age); }
+  if (!useExt && (r.quoteType === "EQUITY" || r.quoteType === "ETF") && st && st !== "REGULAR" && st !== "PRE" && st !== "POST") dly = 0;   // settled close with no later extended print
+  return { s: r.symbol, name: r.shortName || r.longName || r.symbol, type: r.quoteType, last, prev, chg: last != null && prev ? last - prev : num(r.regularMarketChange),
+    pct: last != null && prev ? (last / prev - 1) * 100 : num(r.regularMarketChangePercent), open: num(r.regularMarketOpen), high: num(r.regularMarketDayHigh), low: num(r.regularMarketDayLow),
     vol: num(r.regularMarketVolume), avgVol: num(r.averageDailyVolume3Month), mcap: num(r.marketCap), hi52: num(r.fiftyTwoWeekHigh), lo52: num(r.fiftyTwoWeekLow), epsF: num(r.epsForward), epsT: num(r.epsTrailingTwelveMonths),
-    dly: num(r.exchangeDataDelayedBy) || 0, state: r.marketState || null, ext: ext && ext.px ? ext : null, t: r.regularMarketTime ? new Date(r.regularMarketTime * 1000).toISOString() : null, src: "Yahoo" };
+    dly, state: st || null, ext: ext && ext.px ? { px: ext.px, pct: ext.pct, tag: ext.tag } : null, regClose: reg, session: useExt ? ext.tag : "REG", crypto,
+    t: tSec ? new Date(tSec * 1000).toISOString() : null, src: "Yahoo" };
 }
 async function nasdaqQuote(sym) {
   const q = await keyless.nasdaqInfo(sym);
@@ -34,7 +46,8 @@ async function nasdaqQuote(sym) {
 }
 async function quotes(symbols) {
   const want = [...new Set(symbols.map(s => String(s).trim().toUpperCase()).filter(s => /^[\^A-Z0-9.=\-]{1,12}$/.test(s)))].slice(0, 120);
-  const ttl = TTL(), stale = want.filter(s => { const c = qcache.get(s); return !c || Date.now() - c.at > ttl; });
+  const ttlOf = s => /-USD$/.test(s) ? 4e3 : TTL();   // crypto trades 24/7 and updates every few seconds
+  const stale = want.filter(s => { const c = qcache.get(s); return !c || Date.now() - c.at > ttlOf(s); });
   if (stale.length) {
     try {
       const j = await yh("/v7/finance/quote?symbols=" + encodeURIComponent(stale.join(",")));
@@ -60,7 +73,7 @@ async function sparks(symbols) {
 }
 
 keyless.setQuoteHook(sym => { const c = qcache.get(sym); if (!c || c.q.last == null || Date.now() - c.at > 25e3 || !c.q.t) return null;
-  const day = nyParts(Date.parse(c.q.t)).day; return { symbol: sym, last: c.q.last, day, source: "Yahoo batch quote" }; });
+  const day = nyParts(Date.parse(c.q.t)).day; return { symbol: sym, last: c.q.regClose ?? c.q.last, day, source: "Yahoo batch quote" }; });   // daily bars keep the regular-session price
 // ---------- tape / watchlist / indices ----------
 const TAPE = ["SPY", "QQQ", "IWM", "DIA", "^VIX", "^TNX", "DX-Y.NYB", "GC=F", "CL=F", "BTC-USD", "NVDA", "AAPL", "MSFT", "AMZN", "META", "GOOGL", "TSLA", "AVGO", "AMD", "NFLX", "JPM", "XOM", "LLY", "COIN"];
 async function tape(url, res) {
