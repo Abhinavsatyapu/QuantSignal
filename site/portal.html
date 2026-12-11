@@ -84,8 +84,10 @@ const S = [
     ['Cohort Strategies', 'Which of the documented cohort rules are on from the latest Yahoo pass.', '/cohort-strategies', 'target', 'live'],
   ]],
   ['GEX (SIMPLIFIED_US_TS)', [
-    ['Gamma — Swing Alerts', 'Danger Zones, campaigns, cockpit, flip, S1–S6, ignition, washout, and credit from the Yahoo option pass. Read only.', '/swing', 'gamma', 'live'],
-    ['Gex (Source Corrected)', 'Zone Monitor. Yahoo options when Alpaca keys are unset, Cboe only if Yahoo fails. Read only.', '/zone', 'zone', 'live'],
+    ['Gamma — Swing Alerts', 'Danger Zones, campaigns, cockpit, flip, S1–S6, ignition, washout, and credit from the live option pass. Read only.', '/swing', 'gamma', 'live'],
+    ['Gex (Source Corrected)', 'Zone Monitor: danger zones + ignition on gamma rebuilt from open interest. Nasdaq/Yahoo chains, Cboe fallback. Read only.', '/zone', 'zone', 'live'],
+    ['Strike Map — GEX / DEX / vGEX', 'Per-strike dealer gamma, delta, volume-gamma, OI and premium for any ticker; gamma flip curve, call/put walls, max pain, expected move, strike × expiry heat map. Nasdaq full book, greeks computed.', '/gex', 'chart', 'live'],
+    ['Options Flow Map', 'Treemap of option premium traded today across 24 liquid names, coloured by call/put bias, gamma regime or spot vs flip, plus a sortable gamma-levels board.', '/map', 'map', 'live'],
   ]],
   ['Engines (SIMPLIFIED_US_TS)', [
     ['RVOL & Order Flow', 'One board, five tabs: Order Flow (signed tape per 5 min, same-slot RVOL candidates, PDH/PDL, side, adverse wave), Wall & Floor (dealer shares per strike, levels and touches, tilt, overnight ΔOI), Map (dealer gamma terrain), GAI (first-hour ignitions, verdicts, forward count) and Tree (paper recursive adds). Live, paper, no orders.', '/orderflow', 'pulse', 'live'],
@@ -100,6 +102,7 @@ const S = [
     ['PnL (instance)', 'One-share session mark of each sector ETF. Not a booked position.', '/pnl', 'wallet', 'live'],
   ]],
   ['Grid Bots', [
+    ['2000 series bots (finite loss - SL)', 'Grid bot console: live Binance market, order book, grid ladder, open orders, round trips, P&L, Coin-M hedge and log from your grid-bot server. Start/Stop go to the bot unchanged.', '/gridbot', 'grid', 'live'],
     ['4000 series bots — 1 or 2 leg put combo with grid', 'Paper sketch of a short put at the put wall. No bot is launched and no order is sent.', '/bots', 'layers', 'live'],
     ['Structure Planner — size a position, see the payoff at expiry', 'Option legs from the live chain + grid ladder + Advantage Adjustment: payoff at expiry, mark by date, breakeven-by-date, price-movement split, verdict and max loss. Never trades.', '/planner', 'ratio', 'live'],
   ]],
