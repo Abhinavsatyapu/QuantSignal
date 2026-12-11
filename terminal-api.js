@@ -54,7 +54,7 @@ async function quotes(symbols) {
       const now = Date.now();
       for (const r of (j.quoteResponse && j.quoteResponse.result) || []) { const q = normQuote(r); if (q.last != null) qcache.set(q.s, { q, at: now }); }
     } catch (e) { /* fall through to Nasdaq for the first few misses */ }
-    const miss = stale.filter(s => { const c = qcache.get(s); return !c || Date.now() - c.at > ttl; }).slice(0, 12);
+    const miss = stale.filter(s => { const c = qcache.get(s); return !c || Date.now() - c.at > ttlOf(s); }).slice(0, 12);
     await Promise.all(miss.map(s => nasdaqQuote(s).then(q => qcache.set(s, { q, at: Date.now() })).catch(() => {})));
   }
   return want.map(s => { const c = qcache.get(s); return c ? { ...c.q, ageMs: Date.now() - c.at } : { s, error: "no quote from Yahoo or Nasdaq" }; });
