@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Global news · QuantSignal Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tm-skin.css">
+<style>.nw-tabs{margin:0 0 6px}.nw-row{display:grid;grid-template-columns:76px 120px minmax(0,1fr);gap:10px;padding:9px 10px;border-bottom:1px solid #161616;font:13px "IBM Plex Sans",sans-serif;color:#ddd;text-decoration:none}
+.nw-row:hover{background:rgba(255,160,40,.06)}.nw-row .t{font:11.5px "IBM Plex Mono",monospace;color:#888}.nw-row .s{font:600 11px "IBM Plex Mono",monospace;color:#ffb648;text-transform:uppercase}.nw-row b{font-weight:500;color:#f0f0f0}.nw-row small{display:block;color:#8a8a8a;margin-top:2px;font-size:12px}
+@media (max-width:760px){.nw-row{grid-template-columns:1fr;gap:2px}}</style></head>
+<body class="tm-native" data-page="news"><div class="tm-wrap" id="root"></div>
+<script src="/tm-shell.js"></script><script src="/tm-chart.js"></script><script src="/tm-app.js"></script>
+<script>
+/* Global news — public publisher RSS feeds fetched server-side (/api/news, cached), parsed here. */
+(function () {
+  const TM = window.TM, $ = TM.$, esc = TM.esc, U = TM.ui; let cat = "ALL", data = null;
+  function items(d) { const out = [], P = new DOMParser();
+    for (const f of d.feeds || []) { if (!f.ok || !f.xml) continue; const x = P.parseFromString(f.xml, "text/xml");
+      x.querySelectorAll("item, entry").forEach(it => { const g = s => { const n = it.querySelector(s); return n ? (n.textContent || n.getAttribute("href") || "").trim() : ""; };
+        const link = g("link") || (it.querySelector("link") && it.querySelector("link").getAttribute("href")) || ""; const t = Date.parse(g("pubDate") || g("updated") || g("published"));
+        const desc = g("description").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").slice(0, 220);
+        if (g("title")) out.push({ title: g("title"), link, t: isFinite(t) ? t : 0, src: f.source, cat: f.category || "", desc }); }); }
+    return out.sort((a, b) => b.t - a.t); }
+  function draw() { if (!data) return; const all = items(data), cats = ["ALL", ...new Set(all.map(i => i.cat.toUpperCase()).filter(Boolean))];
+    $("#nw-tabs").innerHTML = cats.map(c => '<button data-v="' + esc(c) + '"' + (c === cat ? ' class="on"' : "") + ">" + esc(c) + "</button>").join("");
+    const rows = all.filter(i => cat === "ALL" || i.cat.toUpperCase() === cat).slice(0, 150);
+    const ago = t => { if (!t) return "—"; const m = Math.round((Date.now() - t) / 60000); return m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
+    U.put("news", rows.length ? rows.map(i => '<a class="nw-row" href="' + esc(i.link) + '" target="_blank" rel="noopener"><span class="t">' + ago(i.t) + '</span><span class="s">' + esc(i.src) + "</span><span><b>" + esc(i.title) + "</b>" + (i.desc ? "<small>" + esc(i.desc) + "</small>" : "") + "</span></a>").join("") : '<div class="wait">No headlines returned by the feeds right now.</div>', data.fetchedAt, true,
+      '<span class="badge amber">' + rows.length + " headlines</span>");
+    const bad = (data.feeds || []).filter(f => !f.ok);
+    $("#f-news").textContent = "Sources: " + (data.feeds || []).map(f => f.source + (f.ok ? "" : " (" + (f.error || "down") + ")")).join(" · ") + ". Headlines link to the publisher. " + (bad.length ? bad.length + " feed(s) unavailable this pass." : ""); }
+  TM.extraPages = Object.assign(TM.extraPages || {}, { news(root) {
+    root.innerHTML = '<div class="tm-wrap" style="max-width:1200px;padding:0"><div class="tm-tabs nw-tabs" id="nw-tabs"></div>' + U.panel("news", "Global news — market-moving headlines", { foot: " " }) + "</div>";
+    $("#nw-tabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.v; draw(); };
+    TM.poll(async () => { try { data = await TM.fetchJson("/api/news", 40000); TM.report(true, data.fetchedAt); U.guard("news", draw); TM.fetchJson("/api/t/tape").then(x => TM.setTape(x.quotes)).catch(() => {}); } catch (e) { TM.report(false); U.fail("news", e.message); } });
+  } });
+})();
+</script></body></html>

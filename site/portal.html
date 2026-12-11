@@ -31,7 +31,7 @@ main{max-width:1240px;margin:0 auto;padding:10px 22px 60px}
 section{margin-top:34px}
 h2{margin:0 0 14px;font:600 13px/1 var(--f);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px}
 h2 span{font:500 12px var(--m);letter-spacing:0;text-transform:none;color:#5d6678}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .card{position:relative;display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px 18px;overflow:hidden;transition:border-color .15s,background .15s,transform .15s}
 .card::before{content:"";position:absolute;left:0;top:18px;bottom:18px;width:3px;border-radius:0 3px 3px 0;background:var(--accent);opacity:0;transition:opacity .15s}
 a.card:hover{border-color:var(--line2);background:var(--card2);transform:translateY(-1px)}a.card:hover::before{opacity:1}
@@ -117,18 +117,13 @@ const S = [
     ['Pullback-Squeeze Weekly Long', 'Friday-close scan of 76 large US stocks: uptrend, pullback, squeeze, strong close, QQQ above its 50-day. Buys Monday open, 8% stop, sells Friday close. ✓/✗ per rule per stock. Watch only, paper.', '/pullback-squeeze', 'chart', 'live'],
   ]],
   ['Quant Signals', [
-    ['Trading Terminal', 'US stock perps, market regime, stock vs perp, and the live scanner.', '/terminal', 'terminal', 'live'],
-    ['Trading Signals', 'Closed-candle signals: entry zone, stop, and targets.', '/signals', 'pulse', 'live'],
     ['Global News', 'Market-moving headlines from public publisher feeds.', '/news', 'globe', 'live'],
     ['OSIT Terminal', 'Your OSIT terminal dashboard. Opens in a new tab and runs on its own server.', 'https://osit-terminal.onrender.com/#overview', 'swap', 'live'],
-    ['Paper Trading', 'Paper account on the signal rules. No live orders.', '/paper', 'wallet', 'live'],
-    ['Risk Calculator', 'Position size from account, risk, entry, and stop.', '/risk', 'target', 'live'],
-    ['Webhook Lab', 'Validate TradingView-style alert payloads.', '/webhook', 'bolt', 'live'],
   ]],
 ];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tag = t => t === 'live' ? '<span class="pill live">LIVE</span>' : t === 'real' ? '<span class="pill real">REAL ORDERS · PLANNED</span>' : '<span class="pill plan">PLANNED</span>';
-document.getElementById('sections').innerHTML = S.map(([name, cards]) => `<section data-sec><h2>${esc(name)} <span>${cards.filter(c => c[2]).length}/${cards.length} live</span></h2><div class="grid">${cards.map(([t, d, href, ic, st]) => {
+document.getElementById('sections').innerHTML = S.map(([name, cards]) => `<section data-sec><h2>${esc(name)} <span>${cards.filter(c => c[2]).length}/${cards.length} live</span></h2><div class="grid${cards.length === 2 ? ' two' : ''}">${cards.map(([t, d, href, ic, st]) => {
   const inner = `<div class="top"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic] || I.grid}</svg></div><h3>${esc(t)}</h3></div><p>${esc(d)}</p><div class="meta">${tag(st)}${href ? '<span class="arrow">Open →</span>' : ''}</div>`;
   const ext = href && href.startsWith('http');
   return href ? `<a class="card" href="${esc(href)}"${ext ? ' target="_blank" rel="noopener"' : ''} data-q="${esc((t + ' ' + d).toLowerCase())}">${inner}</a>` : `<div class="card planned" data-q="${esc((t + ' ' + d).toLowerCase())}">${inner}</div>`;
