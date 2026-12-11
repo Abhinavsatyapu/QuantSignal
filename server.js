@@ -12,7 +12,7 @@
 //   GRIDS_URL, GRIDS_PORTAL_KEY — link the grids bot. The panels load on open.
 //   OMS_BROKER=sim — force the built-in paper broker even when Alpaca keys are set
 //   UPSTREAM — ChatGPT data service for routes this server does not answer itself
-const http = require("http"), tapi = require("./terminal-api"), mapi = require("./map-api"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), flow = require("./flow"), tree = require("./tree"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), strategies = require("./strategies"), fs = require("fs"), path = require("path"), crypto = require("crypto");
+const http = require("http"), tapi = require("./terminal-api"), mapi = require("./map-api"), papi = require("./parity-api"), { Readable } = require("stream"), zone = require("./zone"), books = require("./books"), dte = require("./dte-run"), terrain = require("./terrain"), flow = require("./flow"), tree = require("./tree"), portal = require("./portal-live"), keyless = require("./keyless"), omsMod = require("./oms/routes"), plannerChain = require("./planner-chain"), plannerMath = require("./site/planner-math.js"), newsMod = require("./news-feeds"), store = require("./store"), strategies = require("./strategies"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
@@ -393,17 +393,20 @@ http.createServer((req, res) => {
   }
   if (url.pathname === "/grids") { res.writeHead(302, { Location: "/grids/" }); return res.end(); }
   if (url.pathname.startsWith("/grids/")) return gridsProxy(req, res, url);
+  if (url.pathname.startsWith("/api/p/")) return papi.handle(req, res, url);
   if (url.pathname === "/api/hl/assets") return hlAssets(req, res);
   if (url.pathname === "/api/av/quotes") return avQuotes(req, res, url);
   if (url.pathname === "/api/av/regime") return avRegime(req, res, url);
   if (url.pathname === "/api/news") return newsFeeds(req, res);
   if (url.pathname === "/api/paper-ledger") return paperLedger(req, res);
   if (url.pathname.startsWith("/api/")) return proxy(req, res, url);
+  if (url.pathname === "/heatmap" || url.pathname === "/heatmap.html") { res.writeHead(302, { ...sec, Location: "/" }); return res.end(); }   // heat page removed
   if (url.pathname === "/levels") { res.writeHead(302, { ...sec, Location: "/zone#levels" }); return res.end(); }
   if (url.pathname === "/" ) url.pathname = "/dash.html";                  // new multi-panel terminal home
   else if (url.pathname === "/pages" || url.pathname === "/portal") url.pathname = "/portal.html";   // directory of every page
   else if (/^\/t\/[A-Za-z0-9.\^=\-]{1,12}$/.test(url.pathname)) url.pathname = "/ticker.html";
-  else if (["/flow", "/heatmap", "/riskmon", "/early", "/map", "/gex", "/gridbot"].includes(url.pathname)) url.pathname = url.pathname + ".html";
+  else if (["/flow", "/riskmon", "/early", "/map", "/gex", "/gridbot"].includes(url.pathname)) url.pathname = url.pathname + ".html";
+  else if (["/macro", "/macro-quants", "/macro-blocks", "/cohorts", "/cohort-strategies"].includes(url.pathname)) url.pathname = "/p" + url.pathname + ".html";   // terminal rebuilds; originals stay at /macro.html etc.
   let p = path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[\/\\])+/, "");
   let file = path.join(SITE, p);
   if (!file.startsWith(SITE)) { res.writeHead(403); return res.end(); }

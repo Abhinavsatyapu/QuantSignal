@@ -35,7 +35,7 @@
       return '<tr data-s="' + esc(r.s) + '" class="' + (r.s === state.chartSym ? "cur" : "") + '"><td class="sym">' + esc(r.s) + '</td><td class="' + fl + '">' + px(r.last) + '</td><td class="' + cls(r.pct) + '">' + pct(r.pct) + '</td><td class="hide-m" style="width:64px;padding:2px 6px">' + (sp[r.s] && sp[r.s].c ? TM.spark(sp[r.s].c, 60, 18, r.pct >= 0) : "") + "</td><td>" + (rv == null ? "—" : rv.toFixed(2) + "×") + "</td></tr>"; }).join("") + "</tbody></table>";
     put("watch", html, d.at); const b = $("#b-watch");
     b.querySelectorAll("th[data-k]").forEach(h => h.onclick = () => { const k = h.dataset.k; if (state.sortKey === k) state.sortDir *= -1; else { state.sortKey = k; state.sortDir = k === "s" ? 1 : -1; } renderWatch(state.dash); });
-    b.querySelectorAll("tbody tr").forEach(tr => tr.onclick = e => { if (e.metaKey || e.ctrlKey) { location.href = "/t/" + encodeURIComponent(tr.dataset.s); return; } setChartSymbol(tr.dataset.s); renderWatch(state.dash); });
+    b.querySelectorAll("tbody tr").forEach(tr => tr.onclick = e => { if (e.metaKey || e.ctrlKey) { location.href = "/t/" + encodeURIComponent(tr.dataset.s); return; } if ($("#b-chart")) { setChartSymbol(tr.dataset.s); renderWatch(state.dash); } else location.href = "/t/" + encodeURIComponent(tr.dataset.s); });
   }
   function riskGrid(p) {
     return '<div class="rg"><div><small>Entry</small>' + px(p.px) + "</div><div><small>Stop</small><span class=dn>" + px(p.stop) + "</span></div><div><small>Stop dist</small><span class=dn>-" + p.riskPct.toFixed(1) + "%</span></div><div><small>ATR(14)</small>" + px(p.atr) + " · " + p.atrPct.toFixed(1) + "%</div><div><small>R : R</small>" + (p.rr == null ? "n/a" : p.rr.toFixed(2)) + "</div><div><small>1Y max DD</small><span class=dn>" + p.maxDD1y.toFixed(0) + "%</span></div></div>" +
@@ -158,12 +158,11 @@
   const pages = {
     dash(root) {
       root.innerHTML = '<div id="p-idx" style="margin-bottom:6px"><div id="b-idx"><div class="wait">Loading indices…</div></div></div><div class="tm-cols">' +
-        '<div class="tm-col a">' + panel("watch", "Watchlist", { mh: "560px", foot: "Click a row to chart it · ⌘/Ctrl-click or the OPEN button opens the full ticker page. RVOL = today's volume ÷ 3-month average." }) + panel("news", "Headlines", { mh: "420px" }) + "</div>" +
-        '<div class="tm-col b">' + panel("chart", "Chart", { tabs: ["5m", "15m", "1H", "1D", "1W"], on: "1D" }) + panel("early", "Early entry radar — what can we pick up earlier", { mh: "720px", foot: 'Rules shown per signal. Screening aid only — every figure is computed from live quotes, daily bars and option chains. <a href="/early" style="color:var(--tm-amber2)">Full radar ▸</a>' }) + panel("flow", "Unusual options flow", { mh: "520px" }) + panel("heat", "Sector heat map", { foot: "Tile size = market cap, colour = day change (±3% scale). Source: Yahoo Finance quotes." }) + "</div>" +
+        '<div class="tm-col a">' + panel("watch", "Watchlist", { mh: "560px", foot: "Click a row to open its ticker page (chart, levels, trade plan). RVOL = today's volume ÷ 3-month average." }) + panel("news", "Headlines", { mh: "420px" }) + "</div>" +
+        '<div class="tm-col b">' + panel("early", "Early entry radar — what can we pick up earlier", { mh: "720px", foot: 'Rules shown per signal. Screening aid only — every figure is computed from live quotes, daily bars and option chains. <a href="/early" style="color:var(--tm-amber2)">Full radar ▸</a>' }) + panel("flow", "Unusual options flow", { mh: "520px" }) + panel("heat", "Sector heat map", { foot: "Tile size = market cap, colour = day change (±3% scale). Source: Yahoo Finance quotes." }) + "</div>" +
         '<div class="tm-col c">' + panel("risk", "Risk monitor") + panel("health", "Model & data health", { mh: "620px" }) + panel("macro", "Macro & credit", { mh: "520px" }) + "</div></div>";
-      $("#tabs-chart").onclick = e => { const bt = e.target.closest("button"); if (!bt) return; $("#tabs-chart").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === bt)); state.chartTf = bt.dataset.v; state.chartData = null; if ($("#b-chart")) $("#b-chart").innerHTML = '<div class="wait">Loading…</div>'; loadChart(); };
-      root.insertAdjacentHTML("beforeend", '<nav class="tm-mobtabs">' + [["watch", "Markets"], ["chart", "Chart"], ["early", "Early"], ["flow", "Flow"], ["heat", "Heat"], ["risk", "Risk"]].map(t => '<a href="#p-' + t[0] + '">' + t[1] + "</a>").join("") + "</nav>");
-      startDash("dash", ["idx", "watch", "early", "flow", "heat", "risk", "health", "macro", "news"]); TM.poll(loadChart);
+      root.insertAdjacentHTML("beforeend", '<nav class="tm-mobtabs">' + [["watch", "Markets"], ["early", "Early"], ["flow", "Flow"], ["heat", "Sectors"], ["risk", "Risk"], ["news", "News"]].map(t => '<a href="#p-' + t[0] + '">' + t[1] + "</a>").join("") + "</nav>");
+      startDash("dash", ["idx", "watch", "early", "flow", "heat", "risk", "health", "macro", "news"]);
     },
     early(root) {
       root.innerHTML = '<div class="tm-wrap" style="max-width:1100px;padding:0">' + panel("early", "Early entry radar — what can we pick up earlier", { foot: "" }) + "</div>";
@@ -174,7 +173,6 @@
       startDash("early", ["early"]);
     },
     flow(root) { root.innerHTML = '<div class="tm-wrap" style="max-width:1500px;padding:0">' + panel("flow", "Unusual options flow") + "</div>"; startDash("flow", ["flow"]); },
-    heat(root) { root.innerHTML = '<div class="tm-wrap" style="padding:0">' + panel("heat", "Sector heat map", { foot: "Tile size = market cap, colour = day change (±3% scale). Source: Yahoo Finance quotes." }) + "</div>"; $("#p-heat").style.setProperty("--hh", Math.max(420, innerHeight - 190) + "px"); startDash("heat", ["heat"]); window.addEventListener("resize", () => state.dash && guard("heat", () => renderHeat(state.dash))); },
     risk(root) { root.innerHTML = '<div class="tm-cols rk3"><div class="tm-col">' + panel("risk", "Risk monitor") + panel("macro", "Macro & credit") + '</div><div class="tm-col wide">' + panel("health", "Model & data health") + "</div></div>"; startDash("risk", ["risk", "health", "macro"]); },
     ticker(root) {
       const sym = decodeURIComponent(location.pathname.split("/").pop()).toUpperCase(); state.chartSym = sym; document.title = sym + " · QuantSignal Terminal";

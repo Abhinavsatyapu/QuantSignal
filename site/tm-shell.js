@@ -29,14 +29,14 @@
   function tick() { if (document.hidden) return; if (Date.now() >= nextAt) { nextAt = Date.now() + INTERVAL; jobs.forEach(run); } paintCountdown(); }
   TM.refreshNow = () => { nextAt = Date.now() + INTERVAL; jobs.forEach(run); };
   // ---- shell DOM ----
-  const NAV = [["F1", "Dash", "/"], ["F2", "Early", "/early"], ["F3", "Flow", "/flow"], ["F4", "Heat", "/heatmap"], ["F5", "Risk", "/riskmon"], ["F6", "Map", "/map"], ["F7", "GEX", "/gex"], ["", "Macro", "/macro-blocks"], ["", "Gamma", "/zone"], ["", "Order flow", "/orderflow"], ["", "Strategies", "/contango-shield"], ["", "Planner", "/planner"], ["", "All pages", "/pages"]];
-  const MENU = [["Terminal", [["Dashboard", "/"], ["Early-entry radar", "/early"], ["Options flow", "/flow"], ["Sector heat map", "/heatmap"], ["Risk & model health", "/riskmon"]]],
+  const NAV = [["F1", "Dash", "/"], ["F2", "Early", "/early"], ["F3", "Flow", "/flow"], ["F4", "Risk", "/riskmon"], ["F5", "Map", "/map"], ["F6", "GEX", "/gex"], ["", "Macro", "/macro-blocks"], ["", "Gamma", "/zone"], ["", "Order flow", "/orderflow"], ["", "Strategies", "/contango-shield"], ["", "Planner", "/planner"], ["", "All pages", "/pages"]];
+  const MENU = [["Terminal", [["Dashboard", "/"], ["Early-entry radar", "/early"], ["Options flow", "/flow"], ["Risk & model health", "/riskmon"]]],
     ["Macro", [["Macro fundamentals", "/macro"], ["Macro quants", "/macro-quants"], ["Macro blocks", "/macro-blocks"], ["Cohort review", "/cohorts"], ["Cohort strategies", "/cohort-strategies"]]],
     ["Gamma / flow", [["Gex — Zone monitor", "/zone"], ["Swing alerts", "/swing"], ["RVOL & order flow", "/orderflow"], ["Walls", "/walls"], ["Terrain map", "/terrain"], ["Tree", "/tree"], ["0DTE capped", "/0dte"], ["OMS (paper)", "/oms"]]],
     ["Strategies", [["Contango Shield", "/contango-shield"], ["Pullback-Squeeze", "/pullback-squeeze"], ["Structure planner", "/planner"], ["Plan", "/plan"], ["Fleet", "/fleet"], ["Grid", "/grid"], ["PnL", "/pnl"], ["Bots", "/bots"]]],
     ["Quant signals", [["Legacy terminal", "/terminal"], ["Signals", "/signals"], ["News", "/news"], ["Paper trading", "/paper"], ["Risk calculator", "/risk"], ["Webhook lab", "/webhook"]]],
     ["Other dashboards", [["Stat-arb (SpreadGrid)", "https://totals-hans-that-refined.trycloudflare.com/statarb"], ["OSIT terminal", "https://osit-terminal.onrender.com/#overview"], ["Grids bot", "/grids/"], ["Source health", "/health/sources"], ["Sign out", "/logout"]]]];
-  const FUNCS = [["MAP", "/map", "Options flow map"], ["GEX", "/gex", "Strike map (GEX/DEX)"], ["BOTS", "/gridbot", "2000-series grid bot"], ["PORTAL", "/pages", "Dashboard portal"], ["DASH", "/", "Dashboard"], ["EARLY", "/early", "Early-entry radar"], ["FLOW", "/flow", "Options flow"], ["HEAT", "/heatmap", "Sector heat map"], ["RISK", "/riskmon", "Risk & model health"], ["MACRO", "/macro-blocks", "Macro blocks"], ["ZONE", "/zone", "Gamma zone monitor"], ["GEX", "/swing", "Swing alerts"], ["OMS", "/oms", "Paper OMS"], ["PLAN", "/planner", "Structure planner"], ["PAGES", "/pages", "All pages"]];
+  const FUNCS = [["MAP", "/map", "Options flow map"], ["GEX", "/gex", "Strike map (GEX/DEX)"], ["BOTS", "/gridbot", "2000-series grid bot"], ["PORTAL", "/pages", "Dashboard portal"], ["DASH", "/", "Dashboard"], ["EARLY", "/early", "Early-entry radar"], ["FLOW", "/flow", "Options flow"], ["RISK", "/riskmon", "Risk & model health"], ["MACRO", "/macro-blocks", "Macro blocks"], ["ZONE", "/zone", "Gamma zone monitor"], ["GEX", "/swing", "Swing alerts"], ["OMS", "/oms", "Paper OMS"], ["PLAN", "/planner", "Structure planner"], ["PAGES", "/pages", "All pages"]];
   function build() {
     if ($("#tm-top")) return;
     const path = location.pathname.replace(/\/$/, "") || "/";
@@ -55,7 +55,7 @@
     document.body.appendChild(dq);
     $("#tm-menu-b").onclick = () => menu.classList.add("on"); menu.onclick = e => { if (e.target === menu) menu.classList.remove("on"); };
     initCmd(); setInterval(paintClock, 1000); paintClock(); paint();
-    document.addEventListener("keydown", e => { if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#tm-cmd").focus(); $("#tm-cmd").select(); } if (e.key === "Escape") { menu.classList.remove("on"); $("#tm-cmd").blur(); } });
+    document.addEventListener("keydown", e => { if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#tm-cmd").focus(); $("#tm-cmd").select(); } if (e.key === "Escape") { menu.classList.remove("on"); $("#tm-cmd").blur(); } const fk = /^F([1-9])$/.exec(e.key), nv = fk && NAV.find(n => n[0] === e.key); if (nv && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); location.href = nv[2]; } });
     // a page that is not a native terminal page gets its own tape feed
     TM.poll(tapeJob);
   }

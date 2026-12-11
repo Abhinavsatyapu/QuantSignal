@@ -24,7 +24,7 @@ function normQuote(r) {
     : r.marketState === "POST" || r.marketState === "POSTPOST" || r.marketState === "CLOSED" ? { px: num(r.postMarketPrice), pct: num(r.postMarketChangePercent), tag: "POST" } : null;
   return { s: r.symbol, name: r.shortName || r.longName || r.symbol, type: r.quoteType, last, prev, chg: num(r.regularMarketChange) ?? (last != null && prev ? last - prev : null),
     pct: num(r.regularMarketChangePercent) ?? (last != null && prev ? (last / prev - 1) * 100 : null), open: num(r.regularMarketOpen), high: num(r.regularMarketDayHigh), low: num(r.regularMarketDayLow),
-    vol: num(r.regularMarketVolume), avgVol: num(r.averageDailyVolume3Month), mcap: num(r.marketCap), hi52: num(r.fiftyTwoWeekHigh), lo52: num(r.fiftyTwoWeekLow),
+    vol: num(r.regularMarketVolume), avgVol: num(r.averageDailyVolume3Month), mcap: num(r.marketCap), hi52: num(r.fiftyTwoWeekHigh), lo52: num(r.fiftyTwoWeekLow), epsF: num(r.epsForward), epsT: num(r.epsTrailingTwelveMonths),
     dly: num(r.exchangeDataDelayedBy) || 0, state: r.marketState || null, ext: ext && ext.px ? ext : null, t: r.regularMarketTime ? new Date(r.regularMarketTime * 1000).toISOString() : null, src: "Yahoo" };
 }
 async function nasdaqQuote(sym) {

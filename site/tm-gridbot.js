@@ -10,8 +10,9 @@
   const tsf = t => t ? new Date(t).toLocaleTimeString("en-GB", { hour12: false }) : "—";
   function page(root) {
     root.innerHTML = '<div class="gb-head"><div><span class="gb-k">2000 SERIES</span> <b>GRID BOT</b> <span class="dim">finite loss · stop-loss bounded grid</span></div><div id="gb-status" class="gb-st"><span class="dot"></span> checking bot backend…</div></div>' +
+      U.panel("gshock", "MD1 overview — market shock", { foot: " " }) + U.panel("gten", "Tenants", { foot: " " }) +
       '<div class="tm-cols gb"><div class="tm-col">' + U.panel("gcfg", "Configuration") + U.panel("gacct", "Account") + '</div><div class="tm-col">' + U.panel("gmkt", "Market", {}) + U.panel("gladder", "Grid ladder & open orders") + U.panel("grts", "Round trips & report") + '</div><div class="tm-col">' + U.panel("gstats", "Live P&L") + U.panel("gbook", "Order book (top 12)") + U.panel("ghedge", "Coin-M hedge") + U.panel("glog", "Bot log") + "</div></div>";
-    cfgForm(); TM.poll(loadBot); TM.poll(loadMarket);
+    cfgForm(); TM.poll(loadBot); TM.poll(loadMarket); TM.poll(loadShock);
   }
   function cfgForm() {
     const v = JSON.parse(localStorage.getItem("gb.cfg") || "{}"), inp = (id, label, step, ph) => '<label>' + label + '<input id="' + id + '" type="number" step="' + step + '" placeholder="' + ph + '" value="' + (v[id] ?? "") + '"></label>';
@@ -44,7 +45,22 @@
       U.put("grts", '<div class="err">No report while the bot backend is offline.</div>', null, false);
     }
     $("#gb-start").disabled = !S.online || (S.bot && S.bot.running); $("#gb-stop").disabled = !S.online || !(S.bot && S.bot.running);
-    drawLadder();
+    drawLadder(); drawTenants();
+  }
+  async function loadShock() {
+    try { const d = await TM.fetchJson("/api/p/shock"); if (d.error) throw new Error(d.error); const z = d.shockZ || {}, c = v => v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(2), ok = b => '<span class="' + (b ? "up" : "dn") + '">' + (b ? "NORMAL" : "TRIPPED") + "</span>";
+      U.put("gshock", '<div class="sh-grid"><div><small>MARKET</small><b class="' + (d.market === "NORMAL" ? "up" : d.market === "CAUTION" ? "am" : "dn") + '">' + d.market + '</b><div class="dim">VIX ' + (d.vix ?? "—") + " · VIX/VIX3M " + (d.vixTerm ?? "—") + '</div></div>' +
+        '<div><small>METRIC 1 · SHOCK Z (SPY/QQQ)</small><div class="v">5m ' + c(z.z5) + " · 10m " + c(z.z10) + " · 15m " + c(z.z15) + "</div>" + ok(d.z1ok) + "</div>" +
+        '<div><small>METRIC 2 · BREADTH WEAKNESS</small><div class="v">WEAK (&lt;−1%) ' + (d.weak ?? "—") + "% · RED " + (d.red ?? "—") + "%</div>" + ok(d.z2ok) + "</div>" +
+        '<div><small>METRIC 3 · REBOUND FAILURE</small><div class="v">n=' + d.rebound.n + " · AVG " + (d.rebound.avg ?? "—") + " · WORST " + (d.rebound.worst ?? "—") + "</div>" + ok(d.z3ok) + "</div></div>", d.at, true);
+      $("#f-gshock").textContent = "Shock Z = SPY/QQQ log-return over 5/10/15 one-minute bars ÷ (σ of today's 1-min returns × √n); tripped below −2. Breadth = share of " + d.universe + " large caps down > 1% (tripped ≥ 40%). Rebound = (last − day low) ÷ (prev close − day low) for names that fell ≥ 1%; tripped when the average < 0.33. NORMAL = none tripped, CAUTION = one, SHOCK = two or more. Source: " + d.source + ".";
+    } catch (e) { U.fail("gshock", e.message); }
+  }
+  function drawTenants() {
+    const b = S.bot, st = (b && b.stats) || {}, h = (b && b.hedge) || {}, sym = ($("#symbol") && $("#symbol").value) || S.sym || "—", f = v => v == null || !isFinite(v) ? "—" : TM.px(+v);
+    U.put("gten", '<div class="tm-scroll"><table class="tm"><thead><tr><th class=l>Tenant</th><th class=l>Ticker</th><th class=l>Venue</th><th class=l>Status</th><th>LTP</th><th>Anchor</th><th>Lower</th><th>Upper</th><th>Open orders</th><th>Inventory</th><th>Round trips</th><th>P/L</th></tr></thead><tbody>' +
+      '<tr><td class=l>Primary (this portal)</td><td class="l sym">' + esc(sym) + '</td><td class=l>Binance</td><td class=l>' + (S.online ? (b.running ? '<span class="badge green">RUNNING</span>' : '<span class="badge amber">IDLE</span>') : '<span class="badge red">OFFLINE</span>') + "</td><td>" + f(b && b.lastPrice) + "</td><td>" + f(b && b.entryPrice) + "</td><td>" + f(b && b.lowerLimit) + "</td><td>" + f(b && b.upperLimit) + "</td><td>" + (b && b.openOrders ? b.openOrders.length : "—") + "</td><td>" + f(h.spotInventory) + "</td><td>" + (st.totalRoundTrips ?? "—") + '</td><td class="' + TM.cls(st.totalPnl) + '">' + (st.totalPnl == null ? "—" : usd(st.totalPnl)) + "</td></tr></tbody></table></div>", new Date().toISOString(), S.online);
+    $("#f-gten").textContent = "One row per bot backend wired to this portal (GRIDS_URL). Values come from the bot's /api/status; nothing is shown when the backend is offline.";
   }
   function drawBot() {
     const b = S.bot, s = b.stats || {}, at = new Date().toISOString(), kv = (k, v) => "<div>" + k + "</div><div>" + v + "</div>";

@@ -62,7 +62,7 @@ dialog{border:1px solid var(--line2);border-radius:12px;padding:18px;max-width:4
 @media (max-width:520px){.stats{grid-template-columns:1fr 1fr}.wrap{padding:12px}}
 </style>
 </head>
-<body>
+<body class="planner">
 <header class="top">
   <div><h1>📐 Structure Planner</h1><div class="sub">grid + structure · never trades</div></div>
   <button class="btn pri" id="recalc" type="button">Recalculate</button>
@@ -74,7 +74,7 @@ dialog{border:1px solid var(--line2);border-radius:12px;padding:18px;max-width:4
   <div class="col">
     <section>
       <h2>Plan the whole position</h2>
-      <p class="intro">The option legs, the grid, and the Advantage Adjustment — and the payoff at expiry of all three together, with the mark curve by date. The dotted mark is the smaller model that matters before expiry: the option legs marked to model on the chosen date, the shares held from the start (core N + adjustment) and the ladder's inventory as rungs fill against the move, the ladder's round trips left out. Bold red = where that mark turns negative, bold green = the NET target and the price that reaches it. The Breakeven-by-date table says where that curve turns negative on each date to expiry, and the verdict whether today's spot has room to move. The grid line is the grid walked straight to each price; a chopping path's round trips are on top of it and not drawn.</p>
+      <details class="how"><summary>How it works</summary><p class="intro">The option legs, the grid, and the Advantage Adjustment — and the payoff at expiry of all three together, with the mark curve by date. The dotted mark is the smaller model that matters before expiry: the option legs marked to model on the chosen date, the shares held from the start (core N + adjustment) and the ladder's inventory as rungs fill against the move, the ladder's round trips left out. Bold red = where that mark turns negative, bold green = the NET target and the price that reaches it. The Breakeven-by-date table says where that curve turns negative on each date to expiry, and the verdict whether today's spot has room to move. The grid line is the grid walked straight to each price; a chopping path's round trips are on top of it and not drawn.</p>
     </section>
     <section class="grid2">
       <div class="field"><span class="lbl">Ticker</span><input id="sym" value="HOOD" autocomplete="off" style="text-transform:uppercase"></div>
@@ -137,7 +137,7 @@ dialog{border:1px solid var(--line2);border-radius:12px;padding:18px;max-width:4
       <div class="tw legs"><table><thead><tr><th>Strike</th><th>Type</th><th>Expiration</th><th>S/L</th><th>Size</th><th>Price</th><th class="n">IV</th><th class="n">P&amp;L</th><th class="n">Delta</th><th class="n">Theor</th><th class="n">Bid</th><th class="n">Ask</th><th></th></tr></thead><tbody id="legs"></tbody></table></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><button class="btn" id="add" type="button">＋ Add position</button><span class="pill" id="sname" style="cursor:default;font-family:var(--f);font-weight:500;padding:5px 10px">—</span></div>
     </section>
-    <section class="note" id="method">Standalone: reads no bot state and places no orders. Legs are priced at the mid of the live chain (editable) — Alpaca when your keys are set, otherwise Nasdaq / Yahoo. The mark curve and the Greeks are Black-Scholes at each leg's IV, rate 4 %; the mark carries the options, the held shares (core + adjustment) and the ladder's inventory as rungs fill against it, no ladder round trips. Bold red verticals: where the chosen date's mark turns negative. Bold green: the NET target and where that date's mark reaches it. Verdict: viable = spot inside a profitable zone with ≥ 1 one-day σ (spot × mean IV / √252) of room to the nearest bleed level both ways; tight = under that on a side; not viable = under 0.5 σ, or marked to lose at spot. Max loss (±Nσ, default 2) = the worst of that same mark, net of the spread cost, for any price within ± N one-σ moves of spot over each date's horizon (σ = mean leg IV × √(days/365), lognormal) on every date to expiry; past the band the loss keeps growing at the "per $1" rate shown (no stop-loss by rule). Win rate = probability of a profit at expiry under a lognormal at the legs' mean IV. <b>Recalculate</b> recomputes from the legs, grid and adjustment as they stand; with "recalc as I type" off (the default, remembered in this browser) edits only mark the button pending until you click it. The same figures as JSON: POST /api/payoff.</section>
+    <details class="how" id="methodBox"><summary>Method &amp; definitions</summary><section class="note" id="method">Standalone: reads no bot state and places no orders. Legs are priced at the mid of the live chain (editable) — Alpaca when your keys are set, otherwise Nasdaq / Yahoo. The mark curve and the Greeks are Black-Scholes at each leg's IV, rate 4 %; the mark carries the options, the held shares (core + adjustment) and the ladder's inventory as rungs fill against it, no ladder round trips. Bold red verticals: where the chosen date's mark turns negative. Bold green: the NET target and where that date's mark reaches it. Verdict: viable = spot inside a profitable zone with ≥ 1 one-day σ (spot × mean IV / √252) of room to the nearest bleed level both ways; tight = under that on a side; not viable = under 0.5 σ, or marked to lose at spot. Max loss (±Nσ, default 2) = the worst of that same mark, net of the spread cost, for any price within ± N one-σ moves of spot over each date's horizon (σ = mean leg IV × √(days/365), lognormal) on every date to expiry; past the band the loss keeps growing at the "per $1" rate shown (no stop-loss by rule). Win rate = probability of a profit at expiry under a lognormal at the legs' mean IV. <b>Recalculate</b> recomputes from the legs, grid and adjustment as they stand; with "recalc as I type" off (the default, remembered in this browser) edits only mark the button pending until you click it. The same figures as JSON: POST /api/payoff.</section></details>
   </div>
 </div>
 <dialog id="pubDlg"><h3>Publish…</h3><p class="note">Publishing builds the position on a broker account. That isn't connected here: this planner never places orders. Use it to plan, then enter orders yourself (stock orders can go through the OMS on paper).</p><div style="text-align:right"><button class="btn" type="button" onclick="this.closest('dialog').close()">OK</button></div></dialog>
@@ -167,13 +167,16 @@ function example() {     // a starting structure like the print: put credit spre
 async function load() {
   const sym = $('#sym').value.trim().toUpperCase(), exp = $('#exp').value; $('#status').textContent = 'Loading ' + sym + '…'; $('#load').disabled = true;
   try {
-    const c = await getChain(sym, exp), changedSym = !chain || chain.symbol !== sym; chain = c; store.set('sym', sym);
+    let c = await getChain(sym, exp); if (!exp && PM.dayDiff(todayET(), c.expiry) <= 0 && c.expiries.length > 1) { const nx = c.expiries.find(d => PM.dayDiff(todayET(), d) > 0); if (nx) c = await getChain(sym, nx); }
+    const changedSym = !chain || chain.symbol !== sym; chain = c; store.set('sym', sym);
     $('#exp').innerHTML = c.expiries.map(d => `<option ${d === c.expiry ? 'selected' : ''}>${d}</option>`).join('');
     $('#status').innerHTML = `<b>${esc(sym)}</b> spot <b>${f2(c.spot)}</b> · ${c.expiry} · ${PM.dayDiff(todayET(), c.expiry)} d · <span class="dim">${esc(c.source)}</span>`;
     if (changedSym || !legs.length) legs = example(); else legs = legs.map(l => ({ ...l, exp: l.exp === c.expiry || chains[sym + '|' + l.exp] ? l.exp : c.expiry }));
     for (const l of legs) { const q = quote(l.exp, l.cp, l.K); if (q) { l.bid = q.bid; l.ask = q.ask; if (!l.iv) l.iv = q.iv; } }
     viewExp = c.expiry; lastRefresh = Date.now(); calc(); chainView();
-  } catch (e) { $('#status').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  } catch (e) { $('#status').innerHTML = `<span class="err">${esc(e.message)}</span> <button class="btn sm" type="button" onclick="load()">Retry</button>`;
+    $('#chainBody').innerHTML = `<tr><td colspan="9" class="err">Chain not loaded: ${esc(e.message)} · <button class="btn sm" type="button" onclick="load()">Retry</button></td></tr>`;
+    $('#be').innerHTML = `<tr><td colspan="12" class="err">No breakevens until a chain loads (${esc(e.message)}).</td></tr>`; }
   finally { $('#load').disabled = false; }
 }
 function input() {
@@ -345,6 +348,53 @@ document.querySelectorAll('#g_dir button').forEach(b => b.onclick = () => { dir 
 ['#g_launch', '#g_spread'].forEach(id => $(id).addEventListener('change', dirty));
 $('#netsh').addEventListener('change', () => { if (!M) return; const v = parseInt($('#netsh').value); if (!Number.isFinite(v)) return; const dn = Math.round(-M.greeks.delta); $('#g_core').value = dn; $('#g_adj').value = v - dn; dirty(); });
 $('#sym').value = store.get('sym', 'HOOD'); load();
+</script>
+<style id="planner-terminal">
+/* Planner readability pass (terminal theme): contrast, type scale, hierarchy, touch targets. Math and logic untouched. */
+body.planner{--ink:#e9e9e9;--ink2:#c9c9c9;--muted:#a3a3a3;--line:#262626;--line2:#3a3a3a;--card:#0b0b0b;--bg:#050505;font-size:14px!important;color:var(--ink)}
+body.planner .wrap{gap:16px;padding:14px;max-width:1600px}
+body.planner td,body.planner th{color:var(--ink)}body.planner td{font-size:13px!important;padding:8px 10px!important}
+body.planner th{font-size:11px!important;position:sticky;top:0;z-index:2;padding:9px 10px!important;color:#ffb648!important}
+body.planner .tw{background:#080808!important;border-color:var(--line)!important;max-height:560px}
+body.planner tbody tr:nth-child(even) td{background:#0f0f0f}
+body.planner tr.spot td{background:#2a1d06!important;color:#ffd38a!important;font-weight:700}
+body.planner tr.on td{background:#14223a!important}body.planner tr.pick:hover td{background:#1a1a1a!important}
+body.planner table.chain td.itm{background:#121a12!important}body.planner table.chain td.k{background:#161616!important;color:#ffd38a!important}
+body.planner table.chain tr.atm td.k{background:#3a2a0a!important;color:#fff!important}
+body.planner table.chain td.q{color:#fff!important}body.planner table.chain td.q:hover{background:#13253f!important;outline:1px solid #4a7fd0}
+body.planner table.chain th.c{color:#3ddc97!important}body.planner table.chain th.p{color:#ff6b7a!important}
+body.planner .pos{color:#3ddc97!important}body.planner .neg{color:#ff6b7a!important}body.planner .dim{color:var(--muted)!important}
+body.planner .note,body.planner .intro,body.planner .field small,body.planner .status{color:var(--ink2)!important;font-size:13.5px!important;line-height:1.55}
+body.planner .lbl{color:#ffb648!important;font-size:11.5px!important}
+body.planner .field input,body.planner .field select,body.planner .legs input,body.planner .legs select{min-height:44px;font-size:15px!important;padding:8px 10px!important}
+body.planner .btn,body.planner .seg button,body.planner .legs .tg,body.planner .tabs button{min-height:44px;padding:8px 14px!important;font-size:13px!important}
+body.planner .btn.sm{min-height:34px}body.planner .del{min-width:44px;min-height:44px;color:#bbb}
+body.planner .card{padding:16px 18px!important}body.planner .grid2{gap:14px 16px}
+body.planner .stats b{font-size:17px!important;color:#f2f2f2}body.planner .stats>div>span{color:var(--muted)!important;font-size:12.5px!important}
+body.planner .verdict p{color:var(--ink2)!important;font-size:14px!important}
+body.planner .legend{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));font-size:14px;gap:4px 14px}
+body.planner .legend label{min-height:44px;color:var(--ink)}body.planner .legend input{width:20px;height:20px}body.planner .legend i{width:22px;height:4px}
+body.planner svg text{font-size:12.5px!important;fill:#b8b8b8!important}
+body.planner #hover{font-size:13px!important;color:var(--ink2)!important}
+body.planner h3{font-size:13px!important}body.planner section>h3+.note,body.planner section>h3+.dim{display:block;margin-top:4px}
+body.planner details.how{margin-top:8px;border:1px solid var(--line);background:#0a0a0a}body.planner details.how summary{cursor:pointer;min-height:44px;display:flex;align-items:center;padding:0 12px;color:#ffb648;font:600 12.5px var(--m);letter-spacing:.08em;text-transform:uppercase}
+body.planner details.how>p,body.planner details.how>section{padding:0 12px 12px;margin:0}
+body.planner .sec-t{all:unset;cursor:pointer;float:right;font:600 12px var(--m);color:#ffb648;min-width:44px;min-height:32px;text-align:right}
+body.planner section.collapsed>:not(h3):not(.sec-t):not(div.hdr){display:none!important}
+body.planner .tabs button,body.planner .legs .tg:not(.long):not(.short),body.planner .btn:not(.pri):not(.pub),body.planner .seg button:not(.on),body.planner .pill{background:#141414!important;color:#e9e9e9!important;border-color:#3a3a3a!important}
+body.planner .tabs button.on{background:#ffa028!important;color:#000!important;border-color:#ffa028!important}body.planner .btn.pub{background:#141414!important}
+body.planner .legend label select{min-height:36px}
+body.planner dialog{background:#0b0b0b;color:var(--ink);border-color:var(--line2)}
+@media (max-width:1100px){body.planner .wrap{grid-template-columns:1fr}}
+@media (min-width:1101px) and (max-width:1300px){body.planner .wrap{grid-template-columns:340px minmax(0,1fr)}}
+@media (max-width:600px){body.planner .grid2{grid-template-columns:1fr}body.planner .stats{grid-template-columns:1fr 1fr}body.planner .top{gap:8px}body.planner .wrap{padding:8px}}
+</style>
+<script>
+// collapsible section cards: every <section> with a heading gets a show/hide toggle (state kept per browser)
+document.addEventListener('DOMContentLoaded', () => { document.querySelectorAll('body.planner .col > section').forEach((sec, i) => { const h = sec.querySelector(':scope > h3, :scope > div > h3'); if (!h || sec.id === 'verdict') return;
+  const key = 'plsec:' + (h.textContent || i).trim().slice(0, 24), b = document.createElement('button'); b.type = 'button'; b.className = 'sec-t';
+  const set = c => { sec.classList.toggle('collapsed', c); b.textContent = c ? 'show ▸' : 'hide ▾'; try { localStorage.setItem(key, c ? '1' : '0'); } catch {} };
+  b.onclick = () => set(!sec.classList.contains('collapsed')); (h.parentElement === sec ? sec : h.parentElement).insertBefore(b, h); if (h.parentElement !== sec) h.parentElement.classList.add('hdr'); set(localStorage.getItem(key) === '1'); }); });
 </script>
 </body>
 </html>

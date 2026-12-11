@@ -36,8 +36,32 @@ function scopeFilter(legs, scope) {
 function gexAt(legs, S) {                     // total GEX with every contract re-priced at spot S
   let t = 0; for (const l of legs) { if (!l.iv || !l.oi) continue; const g = greeks(S, l.strike, yearsTo(l.exp), l.iv, l.cp); if (g) t += (l.cp === "C" ? 1 : -1) * g.gamma * l.oi * 100 * S * S * 0.01; } return t;
 }
+// IV repair (data fix, this page only; the shared solver in keyless/books-math that the GAMMA tab uses is untouched).
+// The shared solver assumes no dividends and rejects any mid within max($0.02, 0.02%·S) of intrinsic, so ~40% of SPY contracts
+// (most ITM calls, every option under ~$0.14) came back with no IV and were silently left out of GEX/vGEX/DEX.
+// Here each strike/expiry takes the IV of its out-of-the-money side (call at/above spot, put below), solved by bisection
+// down to a $0.01 mid, and both legs at that strike use it. Contracts whose expiry has passed are dropped.
+function bsPx(S, K, T, iv, cp) { const s = iv * Math.sqrt(T), d1 = (Math.log(S / K) + (R + iv * iv / 2) * T) / s, d2 = d1 - s, c = S * nCdf(d1) - K * Math.exp(-R * T) * nCdf(d2); return cp === "P" ? c - S + K * Math.exp(-R * T) : c; }
+function solveIv(price, S, K, T, cp) {
+  if (!(price >= 0.01 && T > 0)) return null; const intr = cp === "C" ? Math.max(0, S - K) : Math.max(0, K - S); if (price <= intr) return null;
+  let lo = 0.01, hi = 5; if (bsPx(S, K, T, hi, cp) < price || bsPx(S, K, T, lo, cp) > price) return null;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (bsPx(S, K, T, m, cp) > price) hi = m; else lo = m; } return (lo + hi) / 2;
+}
+const midPx = l => l.bid > 0 && l.ask > 0 ? (l.bid + l.ask) / 2 : l.last > 0 ? l.last : null;
+function repairIv(legs, S) {
+  const now = Date.now(), live = legs.filter(l => l.exp > now), pair = new Map(); let repaired = 0;
+  for (const l of live) { const k = l.exp + "|" + l.strike, p = pair.get(k) || {}; p[l.cp] = l; pair.set(k, p); }
+  const ivOf = new Map();
+  for (const [k, p] of pair) { const [exp, K] = k.split("|").map(Number), T = yearsTo(exp), otm = K >= S ? p.C : p.P, itm = K >= S ? p.P : p.C;
+    let iv = otm ? solveIv(midPx(otm), S, K, T, otm.cp) : null;
+    if (iv == null && itm) iv = solveIv(midPx(itm), S, K, T, itm.cp);
+    if (iv == null) iv = (otm && otm.iv) || (itm && itm.iv) || null;
+    ivOf.set(k, iv); }
+  const out = live.map(l => { const iv = ivOf.get(l.exp + "|" + l.strike); if (iv && !l.iv) repaired++; return { ...l, iv: iv || null }; });
+  return { legs: out.length ? out : legs, repaired, expired: out.length ? legs.length - live.length : 0 };
+}
 function compute(book, quote, scope) {
-  const S = (quote && quote.last) || book.spot, all = book.legs, legs = scopeFilter(all, scope);
+  const S = (quote && quote.last) || book.spot, fixed = repairIv(book.legs, S), all = fixed.legs, legs = scopeFilter(all, scope);
   const exps = [...new Set(all.map(l => l.exp))].sort((a, b) => a - b);
   const byK = new Map(); let noIv = 0;
   for (const l of legs) {
@@ -68,7 +92,7 @@ function compute(book, quote, scope) {
   const heat = { strikes: hk, expiries: he, cells: hk.map(k => he.map(e => cell.has(k + "|" + e) ? cell.get(k + "|" + e) : null)) };
   const netGex = sum("gex"), cPrem = sum("cPrem"), pPrem = sum("pPrem");
   return {
-    spot: S, scope, expiries: exps, scopeExpiries: [...new Set(legs.map(l => l.exp))].length, contracts: legs.length, noIv,
+    spot: S, scope, expiries: exps, ivRepaired: fixed.repaired, expiredDropped: fixed.expired, scopeExpiries: [...new Set(legs.map(l => l.exp))].length, contracts: legs.length, noIv,
     totals: { netGex, callGex: sum("cGex"), putGex: sum("pGex"), netVgex: sum("vgex"), netDex: sum("dex"), callOi: sum("cOi"), putOi: sum("pOi"), callVol: sum("cVol"), putVol: sum("pVol"), callPrem: cPrem, putPrem: pPrem,
       pcrOi: sum("cOi") ? sum("pOi") / sum("cOi") : null, pcrVol: sum("cVol") ? sum("pVol") / sum("cVol") : null, flowBias: cPrem + pPrem ? (cPrem - pPrem) / (cPrem + pPrem) : null },
     levels: { flip, callWall: callWall && callWall.k, putWall: putWall && putWall.k, magnet: magnet && magnet.k, callOiWall: cOiWall && cOiWall.k, putOiWall: pOiWall && pOiWall.k, maxPain, maxPainExpiry: e0,
@@ -127,4 +151,4 @@ const METHOD = {
   flow: "Premium = volume × mid × 100. Flow bias = (call − put premium) / (call + put premium). Side of trade (buy vs sell) is not in the free chain.",
   data: "Open interest is the previous close's OCC count (updates once a day). Volume and quotes are delayed ~15 min. History lines are kept in memory since this server instance started.",
 };
-module.exports = { handle, start, compute, greeks, _test: { compute, greeks, gexAt } };
+module.exports = { handle, start, compute, greeks, _test: { compute, greeks, gexAt, repairIv, solveIv } };
