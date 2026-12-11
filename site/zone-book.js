@@ -243,5 +243,5 @@ async function load(force) {
 $("#refresh").onclick = () => load(true);
 setInterval(() => { const c = $("#clock"); if (c) c.textContent = new Date().toLocaleTimeString(); }, 1000);
 load(false);
-setInterval(() => { if (!document.hidden) load(false); }, 20000);
+setInterval(() => { if (!document.hidden) load(false); }, 15000);
 })();

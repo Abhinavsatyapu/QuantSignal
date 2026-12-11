@@ -264,7 +264,7 @@ async function load() {
 }
 $('#refresh').onclick = load; $('#q').oninput = () => S && levels(S.levels);
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString(); }, 1000);
-load(); setInterval(() => { if (!document.hidden) load(); }, 60000);
+load(); setInterval(() => { if (!document.hidden) load(); }, 15000);
 </script>
 </body>
 </html>

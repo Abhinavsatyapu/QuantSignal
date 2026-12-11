@@ -190,7 +190,7 @@
   });
   $('refreshBtn').addEventListener('click', () => load(true));
   load(false);
-  setInterval(() => { if (!document.hidden) load(false); }, 30000);
+  setInterval(() => { if (!document.hidden) load(false); }, 15000);
 
   function applyLive(d) {
     const bits = [];

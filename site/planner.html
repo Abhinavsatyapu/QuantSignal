@@ -331,7 +331,7 @@ async function refreshLive() {
     chainView();
   } catch {}
 }
-setInterval(refreshLive, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden && lastRefresh && Date.now() - lastRefresh > 30000) refreshLive(); });
+setInterval(refreshLive, 15000); document.addEventListener('visibilitychange', () => { if (!document.hidden && lastRefresh && Date.now() - lastRefresh > 15000) refreshLive(); });
 // controls
 $('#load').onclick = load; $('#sym').addEventListener('keydown', e => { if (e.key === 'Enter') { $('#exp').innerHTML = '<option value="">nearest</option>'; load(); } });
 $('#sym').addEventListener('change', () => { $('#exp').innerHTML = '<option value="">nearest</option>'; });

@@ -141,5 +141,5 @@
     } catch (e) { if (e.message !== 'login') $('runMsg').textContent = e.message; }
   });
   load(false);
-  setInterval(() => { if (!document.hidden) load(false); }, 60000);
+  setInterval(() => { if (!document.hidden) load(false); }, 15000);
 })();

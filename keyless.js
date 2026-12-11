@@ -266,11 +266,15 @@ async function yahooChart(symbol, range, interval) {
 }
 
 // Daily history is cached 15 min; the last price is overlaid from a live quote (cached 45 s) on every call.
+let quoteHook = null;                       // terminal-api registers its Yahoo batch cache here: one request prices the whole universe
+function setQuoteHook(fn) { quoteHook = fn; }
 async function chart(symbol, range = "2y", interval = "1d") {
   const base = await chartBase(symbol, range, interval);
   if (interval !== "1d" || !base || !Array.isArray(base.bars) || !base.bars.length) return base;
   try {
-    const q = await nasdaqInfo(symbol);
+    let q = null;
+    try { q = quoteHook && quoteHook(symbol); } catch { q = null; }
+    if (!q) q = await nasdaqInfo(symbol);
     if (!(q.last > 0)) return base;
     const bars = base.bars.slice(), lb = bars.at(-1);
     if (q.day && q.day > lb.d) { if (newSessionBar(q.day)) bars.push({ d: q.day, o: q.last, h: q.last, l: q.last, c: q.last, v: null, partial: true }); }
@@ -428,7 +432,7 @@ async function options(symbol) {
 }
 
 async function nasdaqInfo(symbol) {
-  return cached("nq:" + symbol, 45e3, async () => {
+  return cached("nq:" + symbol, nyParts(Date.now()).extended ? 10e3 : 120e3, async () => {
     const t0 = Date.now();
     const classes = assetClasses(symbol);
     let last;
@@ -546,4 +550,4 @@ async function probe() {
 }
 function sources() { return { at: new Date().toISOString(), feeds: Object.values(feeds) }; }
 
-module.exports = { optionsBook, _parseExpiryLabel: parseExpiryLabel, _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _parseCboe: parseCboeCsv, _cache: cache, CBOE_INDEX };
+module.exports = { setQuoteHook, optionsBook, _parseExpiryLabel: parseExpiryLabel, _fetchJson: fetchJson, _yahooCrumb: yahooCrumb, _withIv: withIv, _num: num, _assetClasses: assetClasses, chart, options, nasdaqInfo, fearGreed, treasury, fred, probe, sources, _parseHist: parseHistRows, _parseExpiry: parseExpiryLabel, _parseCboe: parseCboeCsv, _cache: cache, CBOE_INDEX };

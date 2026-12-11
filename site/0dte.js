@@ -59,7 +59,7 @@ function render(d) {
     </tbody></table></div>`;
   const input = document.getElementById("day");
   input.onchange = () => { day = input.value; load(); };
-  document.getElementById("auto").onchange = e => { if (timer) clearInterval(timer); timer = null; if (e.target.checked) timer = setInterval(() => load(), 30000); };
+  document.getElementById("auto").onchange = e => { if (timer) clearInterval(timer); timer = null; if (e.target.checked) timer = setInterval(() => load(), 15000); };
   document.querySelectorAll(".daylink").forEach(b => b.onclick = () => { day = b.dataset.day; load(); });
 }
 
@@ -75,4 +75,4 @@ async function load() {
   }
 }
 load();
-timer = setInterval(() => load(), 30000);
+timer = setInterval(() => load(), 15000);

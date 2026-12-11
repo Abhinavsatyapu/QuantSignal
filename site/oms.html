@@ -219,7 +219,7 @@ async function load() {
   if (S.recon && !$('#reconMsg').innerHTML) $('#reconMsg').innerHTML = `<span class="dim">Last reconciliation ${t(S.recon.at)}: ${S.recon.ok ? 'matched' : S.recon.diffs.length + ' differences'}</span>`;
   loadHistory();
 }
-load(); setInterval(() => { if (!document.hidden && !$('#dlg').open) load(); }, 10000);
+load(); setInterval(() => { if (!document.hidden && !$('#dlg').open) load(); }, 15000);
 </script>
 </body>
 </html>

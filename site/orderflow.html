@@ -61,7 +61,7 @@ function show() {
   if (tab === "map") return frame("/terrain?view=map&embed=1" + q);
   if (tab === "gai") return frame("/terrain?view=gai&embed=1" + q);
   if (tab === "tree") return frame("/tree?embed=1");
-  load(); timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+  load(); timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
 }
 window.addEventListener("hashchange", () => { tab = location.hash.slice(1) || "flow"; show(); });
 

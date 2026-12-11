@@ -1,0 +1,13 @@
+[build]
+  command = "npm install --omit=dev --no-audit --no-fund"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  region = "cmh"
+  size = "small"
+  includedFiles = [
+    "../../server.js", "../../*.js", "../../site/**", "../../data/**", "../../oms/**", "../../strategies/**", "../../node_modules/**", "../../package.json"
+  ]

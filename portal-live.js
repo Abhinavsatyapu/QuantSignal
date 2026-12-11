@@ -38,7 +38,7 @@ function fredBrief(pack) {
   return pack.error || "unavailable";
 }
 async function refresh() {
-  if (state.data && Date.now() - state.at < 60e3) return state.data;     // live: prices re-read every minute
+  if (state.data && Date.now() - state.at < (marketHours() ? 14e3 : 60e3)) return state.data;     // live: prices re-read every 15 s while a US session is open
   if (state.running) return state.data || state.running;
   const job = (async () => {
     const [charts, opts, fear, curve, fredHy, fredCpi, fredM2] = await Promise.all([
@@ -287,6 +287,6 @@ function start(log) {
   tick();
   // Every 60 seconds while US stocks trade (04:00–20:00 ET), every 10 minutes otherwise.
   let last = Date.now();
-  setInterval(() => { const gap = marketHours() ? 60e3 : 10 * 60e3; if (Date.now() - last >= gap - 5e3) { last = Date.now(); tick(); } }, 60e3).unref();
+  setInterval(() => { const gap = marketHours() ? 15e3 : 10 * 60e3; if (Date.now() - last >= gap - 2e3) { last = Date.now(); tick(); } }, 15e3).unref();
 }
-module.exports = { start, refresh, snapshot, _assemble: assemble };
+module.exports = { CHARTS, start, refresh, snapshot, _assemble: assemble };

@@ -72,7 +72,7 @@ async function load() {
   try { const r = await fetch("/api/tree"); if (r.status === 401) return (top || window).location.assign("/"); render(await r.json()); }
   catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)}</div>`); }
 }
-load(); setInterval(() => { if (!document.hidden) load(); }, 60000);
+load(); setInterval(() => { if (!document.hidden) load(); }, 15000);
 </script>
 </body>
 </html>

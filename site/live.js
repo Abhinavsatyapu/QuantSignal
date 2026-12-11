@@ -159,12 +159,12 @@ function bindTabs() {
 if (page) {
   const tick = () => load(page, "#app").catch(e => { const el = document.getElementById("app"); if (el) el.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
   tick();
-  setInterval(() => { if (!document.hidden) tick(); }, 30000);           // live: re-read every 30 s
+  setInterval(() => { if (!document.hidden) tick(); }, 15000);           // live: re-read every 30 s
   document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 }
 const stallEl = document.getElementById("stall");
 if (stallEl) {
   const tick = () => load("stall", "#stall").catch(e => { stallEl.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
   tick();
-  setInterval(() => { if (!document.hidden) tick(); }, 30000);
+  setInterval(() => { if (!document.hidden) tick(); }, 15000);
 }

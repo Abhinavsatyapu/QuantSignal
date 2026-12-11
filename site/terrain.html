@@ -209,7 +209,7 @@ async function load() {
   } catch (e) { $("#app").insertAdjacentHTML("afterbegin", `<div class="banner">Could not refresh: ${esc(e.message)} — showing the last good read.</div>`); }
 }
 load();
-timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastOk > 60000) load(); });
 </script>
 </body>
