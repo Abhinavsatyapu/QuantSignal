@@ -16,6 +16,7 @@ const http = require("http"), tapi = require("./terminal-api"), { Readable } = r
 const oms = omsMod.create({ log: m => console.log(new Date().toISOString(), m) });
 const PORT = process.env.PORT || 3000, SITE = path.join(__dirname, "site");
 const PASSWORD = process.env.OWNER_PASSWORD || process.env.APP_PASSWORD || "";
+const USERNAME = process.env.OWNER_USERNAME || "admin";
 const UPSTREAM = new URL(process.env.UPSTREAM || "https://quant-signal-frontend.satyapuabhinav1609.chatgpt.site");
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const DAYS = 365, fails = new Map();
@@ -53,13 +54,16 @@ async function sourceHealth(req, res) {
   }
 }
 const login = (msg = "") => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QuantSignal Terminal · Sign in</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1118;color:#e6edf3;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
-form{width:min(340px,90vw);background:#121a24;border:1px solid #233041;border-radius:12px;padding:28px;display:grid;gap:14px}
-h1{margin:0;font-size:20px}p{margin:0;color:#8b98a8;font-size:13px}input{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #2c3a4d;background:#0b1118;color:inherit}
-button{font:inherit;font-weight:600;padding:10px;border:0;border-radius:8px;background:#2f6fde;color:#fff;cursor:pointer}.e{color:#f0857a}</style></head>
-<body><form method="post" action="/login"><h1>QuantSignal Terminal</h1><p>Private dashboard. Enter the password to continue.</p>
-<label for="pw" class="sr">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" autofocus required>
-${msg ? `<p class="e">${msg}</p>` : ""}<button type="submit">Sign in</button></form></body></html>`;
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#050505;color:#d8d8d8;font:13px/1.5 "IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+form{width:min(360px,90vw);background:#0b0b0b;border:1px solid #3a2a0a;padding:26px;display:grid;gap:12px;box-shadow:0 0 40px #000}
+.brand{display:inline-block;background:#f5a623;color:#000;font-weight:700;letter-spacing:.08em;padding:3px 8px;font-size:12px;width:max-content}
+h1{margin:0;font-size:15px;color:#f5a623;letter-spacing:.06em}p{margin:0;color:#8a8a8a;font-size:12px}label{color:#f5a623;font-size:10px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:-6px}
+input{font:inherit;padding:10px 12px;border:1px solid #2a2a2a;background:#000;color:#fff}input:focus{outline:none;border-color:#f5a623}
+button{font:inherit;font-weight:700;letter-spacing:.08em;padding:10px;border:1px solid #f5a623;background:#f5a623;color:#000;cursor:pointer}.e{color:#ff5c5c}.foot{font-size:10px;color:#5a5a5a;border-top:1px solid #1d1d1d;padding-top:10px}</style></head>
+<body><form method="post" action="/login"><span class="brand">QS TERMINAL</span><h1>Sign in</h1><p>Private dashboard. Enter your username and password.</p>
+<label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" autofocus required>
+<label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required>
+${msg ? `<p class="e">${msg}</p>` : ""}<button type="submit">SIGN IN ⏎</button><div class="foot">Market data is delayed where noted in the terminal. Not investment advice.</div></form></body></html>`;
 
 
 // ---- Grids — Market making bot, served under /grids on the portal (portal sign-in, server-to-server key) ----
@@ -329,9 +333,10 @@ http.createServer((req, res) => {
     return req.on("end", () => {
       const f = fails.get(ip) || { n: 0, t: 0 };
       if (f.n >= 5 && Date.now() - f.t < 15 * 60e3) { res.writeHead(429, { ...sec, "Content-Type": "text/html" }); return res.end(login("Too many attempts. Try again in 15 minutes.")); }
-      const pw = new URLSearchParams(body).get("password") || "";
+      const form = new URLSearchParams(body), pw = form.get("password") || "", user = form.get("username") || "";
       if (!PASSWORD) { res.writeHead(500, { ...sec, "Content-Type": "text/html" }); return res.end(login("APP_PASSWORD is not set on the server.")); }
-      if (!eq(pw, PASSWORD)) { fails.set(ip, { n: f.n + 1, t: Date.now() }); res.writeHead(401, { ...sec, "Content-Type": "text/html" }); return res.end(login("Wrong password.")); }
+      const okUser = eq(user.trim().toLowerCase(), USERNAME.trim().toLowerCase()), okPw = eq(pw, PASSWORD);
+      if (!okUser || !okPw) { fails.set(ip, { n: f.n + 1, t: Date.now() }); res.writeHead(401, { ...sec, "Content-Type": "text/html" }); return res.end(login("Wrong username or password.")); }
       fails.delete(ip);
       res.writeHead(302, { ...sec, "Set-Cookie": `qs=${encodeURIComponent(sign(String(Date.now() + DAYS * 864e5)))}; Path=/; Max-Age=${DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`, Location: "/" });
       res.end();
