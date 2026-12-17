@@ -9,12 +9,15 @@ const fs = require("fs");
 const [prevPath, outPath] = process.argv.slice(2);
 const zone = require("../zone");
 const portal = require("../portal-live");
+const terrain = require("../terrain");
 const log = m => console.log(new Date().toISOString(), m);
 
 (async () => {
   let prev = null;
   try { if (prevPath) prev = JSON.parse(fs.readFileSync(prevPath, "utf8")); } catch (e) { log("no previous feed: " + e.message); }
   if (prev && prev.zone) zone.importState(prev.zone, log);
+  if (prev && prev.terrain) terrain.importState(prev.terrain);
+  zone.setChainHook(c => terrain.observe(c));       // the Map / GAI books, same hook the server uses
   const st = zone.exportState();
   const run = async (k, fn) => {
     const t0 = Date.now();
@@ -29,7 +32,7 @@ const log = m => console.log(new Date().toISOString(), m);
   let portalSnap = prev && prev.portal || null;
   try { const t0 = Date.now(); portalSnap = await portal.refresh(); log(`portal pass ok in ${Math.round((Date.now() - t0) / 1000)} s`); }
   catch (e) { log("portal pass FAILED (previous copy kept): " + e.message); }
-  const out = { writtenAt: new Date().toISOString(), zone: ex, portal: portalSnap };
+  const out = { writtenAt: new Date().toISOString(), zone: ex, portal: portalSnap, terrain: terrain.exportState() };
   fs.writeFileSync(outPath, JSON.stringify(out));
   log(`wrote ${outPath} (${(fs.statSync(outPath).size / 1e6).toFixed(2)} MB): credit ${!!ex.cache.credit}, breadth ${!!ex.cache.breadth}, gamma ${!!ex.cache.gamma}, levels ${ex.levels && ex.levels.today ? Object.keys(ex.levels.today.names).length : 0}, history ${Object.keys(ex.history || {}).length} days, portal ${!!portalSnap}`);
   process.exit(0);

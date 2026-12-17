@@ -197,6 +197,8 @@ async function start(log) {
     const tick = () => cycle(log).catch(e => log && log("terrain: " + e.message));
     setTimeout(tick, 20e3);
     setInterval(tick, 60e3).unref();                  // every 60 seconds
+    const pull = () => require("./feed").pull().then(f => { const n = f && importState(f.terrain); if (n && log) log("terrain: " + n + " books from the GitHub feed"); }).catch(() => {});
+    pull(); setInterval(pull, 90e3).unref();
   })();
   return ready;
 }
@@ -282,4 +284,23 @@ const RULES = "Terrain = per-strike dealer gamma from open interest (call $Γ �
   "SETUP = AMPLIFIED + BUILT + HELD + quality. TRAP = a valley lid within 1 % above, or built but not held. UNSUPPORTED = no build. " +
   "Forward = decision price to 15:55 close, MAE and best extension. Nothing is a rule until a verdict has n ≥ 25 with median close > +0.75 % and ≥ 60 % up. Paper only. No orders.";
 
-module.exports = { start, observe, cycle, snapshot, minuteBars, _S: S };
+// Feed (GitHub Actions) copy: books computed in the feed job replace this host's copy when they are newer.
+function exportState() {
+  const books = {};
+  for (const [k, b] of Object.entries(S.books)) books[k] = { last: b.last, base930: b.base930, morning: b.morning, reads: (b.reads || []).slice(-60), expiries: b.expiries };
+  return { day: S.day, books, closes: S.closes, gaps: S.gaps, iv: S.iv, log: S.log };
+}
+function importState(f) {
+  if (!f || !f.books) return 0;
+  let n = 0;
+  const t = x => x && x.last ? Date.parse(x.last.at) || 0 : 0;
+  if (f.day && (!S.day || f.day > S.day)) rollDay(f.day);
+  for (const [k, b] of Object.entries(f.books)) if (t(b) > t(S.books[k])) { S.books[k] = { ...(S.books[k] || {}), ...b, reads: b.reads || [] }; n++; }
+  for (const [k, c] of Object.entries(f.closes || {})) if (!S.closes[k] || c.day > S.closes[k].day || (c.day === S.closes[k].day && c.mins > S.closes[k].mins)) S.closes[k] = c;
+  for (const [k, g] of Object.entries(f.gaps || {})) if (!S.gaps[k]) S.gaps[k] = g;
+  for (const [k, a] of Object.entries(f.iv || {})) if (!S.iv[k] || a.length > S.iv[k].length) S.iv[k] = a;
+  if (Array.isArray(f.log) && f.log.length > S.log.length) S.log = f.log;
+  if (n) dirty = true;
+  return n;
+}
+module.exports = { start, observe, cycle, snapshot, minuteBars, exportState, importState, _S: S };

@@ -1,0 +1,43 @@
+# Data engine for the QuantSignal Terminal (Gamma / Zone Monitor, Swing, every keyless portal page).
+# Runs the same code as the server (branch chatgpt-version), starting from the previous feed so history and the daily
+# baseline carry over, and publishes feed.json on the zone-feed branch. The Netlify server reads it every 90 s and uses
+# whichever copy is newer, so a cold start or a gamma pass cut short on the server never blanks the pages.
+# Scheduled workflows only run from the default branch, so this file lives on main.
+name: zone-feed
+on:
+  schedule:
+    - cron: "*/10 * * * 1-5"
+    - cron: "17 */3 * * 0,6"
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: [".github/workflows/zone-feed.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: zone-feed
+  cancel-in-progress: false
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: chatgpt-version, path: app }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install
+        working-directory: app
+        run: npm ci --omit=dev --no-audit --no-fund || npm install --omit=dev --no-audit --no-fund
+      - name: Previous feed
+        run: curl -sf --max-time 30 -o prev.json "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/zone-feed/feed.json" || echo "no previous feed"
+      - name: Build feed
+        working-directory: app
+        run: node scripts/zone-feed.js ../prev.json ../feed.json
+      - name: Publish to zone-feed branch
+        run: |
+          mkdir pub && cd pub && git init -q -b zone-feed
+          cp ../feed.json feed.json
+          git config user.name "zone-feed bot" && git config user.email "actions@users.noreply.github.com"
+          git add feed.json && git commit -qm "feed $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" zone-feed

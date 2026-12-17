@@ -94,7 +94,7 @@ function compute(book, quote, scope) {
   return {
     spot: S, scope, expiries: exps, ivRepaired: fixed.repaired, expiredDropped: fixed.expired, scopeExpiries: [...new Set(legs.map(l => l.exp))].length, contracts: legs.length, noIv,
     totals: { netGex, callGex: sum("cGex"), putGex: sum("pGex"), netVgex: sum("vgex"), netDex: sum("dex"), callOi: sum("cOi"), putOi: sum("pOi"), callVol: sum("cVol"), putVol: sum("pVol"), callPrem: cPrem, putPrem: pPrem,
-      pcrOi: sum("cOi") ? sum("pOi") / sum("cOi") : null, pcrVol: sum("cVol") ? sum("pVol") / sum("cVol") : null, flowBias: cPrem + pPrem ? (cPrem - pPrem) / (cPrem + pPrem) : null },
+      pcrOi: sum("cOi") ? sum("pOi") / sum("cOi") : null, pcrVol: sum("cVol") ? sum("pVol") / sum("cVol") : null, flowBias: cPrem > 0 && pPrem > 0 ? (cPrem - pPrem) / (cPrem + pPrem) : null }   // one side with no prints is a gap in the free chain, not a 100% lean,
     levels: { flip, callWall: callWall && callWall.k, putWall: putWall && putWall.k, magnet: magnet && magnet.k, callOiWall: cOiWall && cOiWall.k, putOiWall: pOiWall && pOiWall.k, maxPain, maxPainExpiry: e0,
       straddle, expMovePct: straddle ? straddle / S * 100 : null, atmIv, ivMove: atmIv ? S * atmIv * Math.sqrt(T0) : null },
     regime: netGex >= 0 ? (flip == null || S >= flip ? "POSITIVE" : "POSITIVE·BELOW FLIP") : (flip != null && S > flip ? "NEGATIVE·ABOVE FLIP" : "NEGATIVE"),

@@ -23,7 +23,25 @@
   const jobs = [], INTERVAL = 15000; let nextAt = Date.now() + INTERVAL, started = false;
   TM.state = { lastOk: 0, lastTry: 0, fail: 0, session: null, source: "" };
   TM.report = (ok, at, session) => { TM.state.lastTry = Date.now(); if (ok) { TM.state.lastOk = at ? Date.parse(at) || Date.now() : Date.now(); TM.state.fail = 0; if (session) TM.state.session = session; } else TM.state.fail++; paint(); };
-  TM.fetchJson = async (url, ms = 25000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: c.signal }); if (r.status === 401) { location.href = "/"; throw new Error("signed out"); } if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); } finally { clearTimeout(t); } };
+  // Reads JSON as text (Safari turns a non-JSON reply into "The string did not match the expected pattern") and keeps
+  // this browser's last good copy of each feed: a cold start or a 502 shows the previous data instead of an empty panel.
+  TM.fetchJson = async (url, ms = 25000) => {
+    const key = "qs-tm:" + url, c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+    try {
+      const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: c.signal });
+      if (r.status === 401) { location.href = "/"; throw new Error("signed out"); }
+      const txt = await r.text(); let d;
+      try { d = JSON.parse(txt); } catch { throw new Error("server busy (HTTP " + r.status + ")"); }
+      if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+      if (txt.length < 1.5e6) { try { localStorage.setItem(key, txt); } catch {} }
+      return d;
+    } catch (e) {
+      if (e.message === "signed out") throw e;
+      let prev = null; try { prev = JSON.parse(localStorage.getItem(key) || "null"); } catch {}
+      if (prev) { prev.__stale = e.message === "The operation was aborted." ? "timed out" : e.message; return prev; }
+      throw e;
+    } finally { clearTimeout(t); }
+  };
   TM.poll = (fn, opts = {}) => { const j = { fn, busy: false, every: opts.every || 0, next: 0 }; jobs.push(j); run(j); if (!started) { started = true; setInterval(tick, 1000); document.addEventListener("visibilitychange", () => { if (!document.hidden) { nextAt = Date.now(); tick(); } }); } return j; };
   function run(j) { if (j.busy) return; j.busy = true; Promise.resolve().then(j.fn).catch(() => {}).finally(() => { j.busy = false; }); }
   function tick() { if (document.hidden) return; const now = Date.now(); jobs.forEach(j => { if (j.every && now >= (j.next || 0)) { j.next = now + j.every; run(j); } });
