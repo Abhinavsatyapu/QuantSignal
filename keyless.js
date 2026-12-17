@@ -9,6 +9,7 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const ETFS = new Set("SPY QQQ IWM DIA TLT IEF HYG GLD USO UUP RSP XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY".split(" "));
 const cache = new Map();
 const pause = new Map();
+const down = new Map();       // host → { until, why }: hosts that time out from this server are skipped for 15 min
 const feeds = {};
 const MONTH = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
@@ -55,6 +56,8 @@ async function cached(key, ttl, fn) {
 async function fetchText(url, ms = 20000, headers, tries = 3) {
   const host = new URL(url).host;
   if ((pause.get(host) || 0) > Date.now()) throw new Error("HTTP 429 backoff on " + host);
+  const dn = down.get(host);
+  if (dn && dn.until > Date.now()) throw new Error(host + " unreachable from this server (" + dn.why + "), retry after " + new Date(dn.until).toISOString().slice(11, 16) + " UTC");
   let wait = 600, last;
   for (let i = 0; i < tries; i++) {
     try {
@@ -72,6 +75,12 @@ async function fetchText(url, ms = 20000, headers, tries = 3) {
       return body;
     } catch (e) {
       last = e;
+      // A host that times out or refuses the connection (Nasdaq and FRED block many cloud IP ranges) would cost
+      // ms × tries on every call and stall each page behind it. Skip it for 15 minutes and use the fallback source.
+      if (e.name === "TimeoutError" || e.name === "AbortError" || /fetch failed|ECONNRE|ENOTFOUND|EAI_AGAIN|socket/i.test(e.message || "")) {
+        down.set(host, { until: Date.now() + 15 * 60e3, why: e.name === "TimeoutError" || e.name === "AbortError" ? "timeout" : e.message.slice(0, 40) });
+        break;
+      }
       if (i === tries - 1) break;
       await sleep(wait);
       wait = Math.min(wait * 2, 8000);
@@ -395,8 +404,38 @@ async function optionsBook(symbol, days = 45) {
       } catch (e) { last = e; }
     }
     note("nasdaq-book", false, symbol, Date.now() - t0, last);
-    throw last || new Error("Nasdaq book empty");
+    const t1 = Date.now();
+    try { const y = await yahooBook(symbol, days); note("yahoo-book", true, symbol + " " + y.legs.length + " contracts, " + y.expiries + " expiries", Date.now() - t1); return y; }
+    catch (e2) { note("yahoo-book", false, symbol, Date.now() - t1, e2); throw new Error(symbol + " book: Nasdaq " + (last && last.message) + "; Yahoo " + e2.message); }
   });
+}
+// Full book from Yahoo: one request per expiry within `days` (max 10 expiries). Fallback when Nasdaq is unreachable.
+async function yahooBook(symbol, days = 45) {
+  const c = await yahooCrumb();
+  const base = "https://query1.finance.yahoo.com/v7/finance/options/" + encodeURIComponent(symbol) + "?crumb=" + encodeURIComponent(c.crumb);
+  const j0 = await fetchJson(base, 20000, { Cookie: c.cookie }, 2);
+  const r0 = j0.optionChain && j0.optionChain.result && j0.optionChain.result[0];
+  if (!r0) throw new Error("Yahoo options empty for " + symbol);
+  const q = r0.quote || {}, spot = num(q.regularMarketPrice) || num(q.postMarketPrice) || num(q.preMarketPrice);
+  if (!(spot > 0)) throw new Error("Yahoo options has no spot for " + symbol);
+  const lim = Date.now() + days * 864e5;
+  const dates = (r0.expirationDates || []).filter(d => d * 1000 <= lim).slice(0, 8);
+  const blocks = await Promise.all(dates.map(d => d === (r0.options && r0.options[0] && r0.options[0].expirationDate) ? Promise.resolve(r0.options[0])
+    : fetchJson(base + "&date=" + d, 20000, { Cookie: c.cookie }, 2).then(j => j.optionChain.result[0].options[0]).catch(() => null)));
+  const legs = [];
+  for (const b of blocks) {
+    if (!b || !b.expirationDate) continue;
+    const dt = new Date(b.expirationDate * 1000), exp = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), 21);
+    if (exp < Date.now() - 36 * 3600e3) continue;
+    for (const [cp, list] of [["C", b.calls || []], ["P", b.puts || []]]) for (const row of list) {
+      const K = num(row.strike); if (!(K > 0) || Math.abs(K / spot - 1) > 0.25) continue;
+      const leg = withIv({ strike: K, oi: num(row.openInterest) || 0, vol: num(row.volume) || 0, bid: num(row.bid), ask: num(row.ask), last: num(row.lastPrice), iv: num(row.impliedVolatility) > 0.03 ? num(row.impliedVolatility) : null }, spot, exp, cp);
+      if (leg.oi || leg.vol) legs.push({ cp, exp, ...leg });
+    }
+  }
+  const exps = new Set(legs.map(l => l.exp));
+  if (legs.filter(l => l.oi > 0).length < 8) throw new Error("Yahoo book thin for " + symbol);
+  return { symbol, spot, legs, expiries: exps.size, source: "Yahoo options (" + exps.size + " expiries ≤ " + days + " d)" };
 }
 async function yahooOptions(symbol) {
   const c = await yahooCrumb();
@@ -452,6 +491,11 @@ async function nasdaqInfo(symbol) {
       } catch (e) { last = e; }
     }
     note("nasdaq-quote", false, symbol, Date.now() - t0, last);
+    try {   // Yahoo fallback: last price and session date from the chart endpoint
+      const y = await yahooChart(symbol, "5d", "1d"), b = y.bars.at(-1);
+      note("yahoo-quote", true, symbol + " " + y.price, Date.now() - t0);
+      return { symbol, last: y.price, day: b && b.d, change: null, bid: null, ask: null, realTime: false, at: null, extLast: null, source: "Yahoo chart" };
+    } catch (e2) { note("yahoo-quote", false, symbol, Date.now() - t0, e2); }
     throw last || new Error("Nasdaq quote empty");
   });
 }
