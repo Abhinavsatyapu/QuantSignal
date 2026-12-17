@@ -260,7 +260,7 @@ http.createServer((req, res) => {
   }
   if (url.pathname.startsWith("/api/live/")) {
     const page = decodeURIComponent(url.pathname.slice("/api/live/".length)).replace(/\/$/, "");
-    return portal.refresh().then(() => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(portal.snapshot(page, url.searchParams))); }).catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message, page })); });
+    return portal.refreshWithin(6000).then(() => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(portal.snapshot(page, url.searchParams))); }).catch(e => { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify({ error: e.message, page })); });
   }
   if (url.pathname === "/api/zone/books") {
     if (url.searchParams.get("refresh") === "1") books.kick();

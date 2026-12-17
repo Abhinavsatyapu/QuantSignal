@@ -6,7 +6,7 @@
 //                   +GEX breadth across the stock-perp universe, history kept per trading day
 //   Regime dial   : combines trend, credit, breadth and gamma. Context only — never a trading rule.
 "use strict";
-const fs = require("fs"), store = require("./store"), keyless = require("./keyless");
+const fs = require("fs"), store = require("./store"), keyless = require("./keyless"), feed = require("./feed"), ivRepair = require("./iv-repair");
 
 const SRC = {
   fred: process.env.FRED_BASE || "https://fred.stlouisfed.org/graph/fredgraph.csv?id=",
@@ -144,14 +144,14 @@ async function chainYahoo(t) {
   try {
     const b = await keyless.optionsBook(t);
     const legs = b.legs.map(l => ({ cp: l.cp, K: l.strike, exp: l.exp, oi: l.oi, vol: l.vol, mid: l.bid > 0 && l.ask >= l.bid ? (l.bid + l.ask) / 2 : l.last, g: null, iv: l.iv }));
-    return { S: b.spot, legs, quoteTime: new Date().toISOString(), source: b.source };
+    return { S: b.spot, legs: ivRepair.repair(legs, b.spot), quoteTime: new Date().toISOString(), source: b.source };
   } catch (e) { /* fall through */ }
   const o = await keyless.options(t);
   const legs = [];
   for (const row of o.calls || []) legs.push({ cp: "C", K: row.strike, exp: o.expiry, oi: row.oi, vol: row.vol, mid: row.bid > 0 && row.ask >= row.bid ? (row.bid + row.ask) / 2 : row.last, g: null, iv: row.iv });
   for (const row of o.puts || []) legs.push({ cp: "P", K: row.strike, exp: o.expiry, oi: row.oi, vol: row.vol, mid: row.bid > 0 && row.ask >= row.bid ? (row.bid + row.ask) / 2 : row.last, g: null, iv: row.iv });
   if (legs.filter(l => l.oi > 0).length < 4) throw new Error("Yahoo chain too thin");
-  return { S: o.spot, legs, quoteTime: new Date().toISOString(), source: (o.source || "yahoo") + " · nearest expiry only" };
+  return { S: o.spot, legs: ivRepair.repair(legs, o.spot), quoteTime: new Date().toISOString(), source: (o.source || "yahoo") + " · nearest expiry only" };
 }
 // On-demand poll for the ticker a page is showing: at most once per 55 s per ticker, same hooks as the pass.
 const lastOne = {};
@@ -392,7 +392,29 @@ async function start(log) {
   booting = false;
   const tick = () => { for (const [k, fn] of [["credit", credit], ["breadth", breadth], ["gamma", gamma]]) if (refreshDue(Date.now(), cache.at[k], k === "gamma" ? gammaTtl() : TTL[k], holdUntil[k])) refresh(k, fn, log); };
   tick(); setInterval(tick, 60e3).unref();
+  // GitHub Actions data feed (scripts/zone-feed.js): a serverless host can stop a long gamma pass before it finishes,
+  // so the full pass also runs on GitHub every few minutes and the newest copy wins here.
+  const pull = () => feed.pull().then(f => f && importState(f.zone, log)).catch(e => log && log("zone feed: " + e.message));
+  pull(); setInterval(pull, 90e3).unref();
 }
+// Copy of the full zone state for the feed job, and the merge the server does when it reads the feed.
+function exportState() {
+  return { cache: { credit: cache.credit, breadth: cache.breadth, gamma: cache.gamma, at: { ...cache.at } }, history, levels };
+}
+function importState(z, log) {
+  if (!z || !z.cache) return false;
+  let used = [];
+  for (const k of ["credit", "breadth", "gamma"]) {
+    const at = z.cache.at && z.cache.at[k];
+    if (z.cache[k] && at && (!cache[k] || !cache.at[k] || at > cache.at[k])) { cache[k] = z.cache[k]; cache.at[k] = at; cache.err[k] = null; holdUntil[k] = 0; used.push(k); }
+  }
+  if (z.history) for (const [d, v] of Object.entries(z.history)) if (!history[d] || used.includes("gamma")) history[d] = v;
+  const fAt = z.levels && z.levels.today && Date.parse(z.levels.today.at), mAt = levels.today && Date.parse(levels.today.at);
+  if (fAt && (!mAt || fAt > mAt)) { levels = z.levels; used.push("levels"); }
+  if (used.length) { feedAt = Date.now(); if (log) log("zone feed: used " + used.join(", ")); if (used.includes("levels") && doneHook) { try { doneHook(); } catch {} } }
+  return used.length > 0;
+}
+let feedAt = null;
 function snapshot() {
   const c = cache.credit, b = cache.breadth, g = cache.gamma;
   const L = levels.today ? Object.keys(levels.today.names).sort().map(t => ({ t, sector: sectorOf(t), now: levels.today.names[t], base: levels.base && levels.base.names[t] || null })) : [];
@@ -400,7 +422,7 @@ function snapshot() {
   return { updatedAt: new Date().toISOString(), ny: nyNow(), credit: c, breadth: b, gamma: g, econ: econ(), dial: dial(c, b, g), swing: swing(b, g),
            ofi: { configured: !!process.env.UW_API_KEY, reason: process.env.UW_API_KEY ? "UW_API_KEY is set. This build still shows the price proxy until a signed print is stored." : "UW_API_KEY is not configured. Signed order-flow imbalance is unavailable.", proxy: ofiProxy },
            levels: { day: levels.today && levels.today.day, at: levels.today && levels.today.at, baseDay: levels.base && levels.base.day, rows: L }, dataSource: hasAlpaca() ? "alpaca" : "free",
-           store: store.mode(), ages: Object.fromEntries(Object.entries(cache.at).map(([k, v]) => [k, v ? Math.round((Date.now() - v) / 1000) : null])), errors: cache.err,
+           store: store.mode(), feedAt: feedAt ? new Date(feedAt).toISOString() : null, ages: Object.fromEntries(Object.entries(cache.at).map(([k, v]) => [k, v ? Math.round((Date.now() - v) / 1000) : null])), errors: cache.err,
            scheduled, loading: { credit: !!running.credit, breadth: !!running.breadth, gamma: booting || !!running.gamma } };
 }
-module.exports = { pollOne, start, snapshot, setChainHook, setDoneHook, _test: { credit, breadth, gamma, gexFor, legs, swing, bsGamma, parseOcc, dial, econ, gammaTtl, refreshDue, HOLD_MS, TTL } };
+module.exports = { pollOne, start, snapshot, exportState, importState, credit, breadth, gamma, setChainHook, setDoneHook, _test: { credit, breadth, gamma, gexFor, legs, swing, bsGamma, parseOcc, dial, econ, gammaTtl, refreshDue, HOLD_MS, TTL } };

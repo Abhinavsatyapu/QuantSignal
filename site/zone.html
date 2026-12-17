@@ -179,7 +179,7 @@ function bookStrips(b) {
     $('#creditRx').innerHTML = `<span class="t">CREDIT REACTION</span> <span class="dim">${esc(wait)}</span>`;
     $('#ogap').innerHTML = `<span class="t">O-GAP BACKDROP</span> <span class="dim">${esc((b && b.ogap && b.ogap.text) || wait)}</span>`;
     $('#ign').innerHTML = `<span class="t">IGNITION CONTEXT</span> <span class="dim">${esc((b && b.ignition && b.ignition.text) || wait)}</span>`;
-    const ofi = z.ofi || {};
+    const ofi = (S && S.ofi) || {};
     const proxy = ofi.proxy && ofi.proxy.spy10 != null ? ` · proxy SPY 10d ${sg(ofi.proxy.spy10)}% (${esc(ofi.proxy.label)})` : "";
     $('#ofi').innerHTML = `<span class="t">MARKET OFI TIDE</span> <span class="dim">${ofi.configured ? "UW key configured" : "not configured"} — ${esc(ofi.reason || (b && b.ofi && b.ofi.reason) || "Set UW_API_KEY for signed flow.")}${proxy}</span>`;
     $('#cross').style.display = "none";
@@ -250,21 +250,29 @@ function render(z) {
   levels(z.levels);
   $('#foot').innerHTML = `Sources: FRED (ICE BofA HY/IG option-adjusted spreads, HY effective yield, 10-year Treasury; daily) · ${z.dataSource === 'alpaca' ? 'Alpaca (IEX daily bars, option open interest + greeks, indicative feed)' : 'Cboe public delayed option chains / Yahoo / Stooq'} · GEX = gamma × open interest × 100 × spot² × 1%, calls positive, puts negative — a common convention, not dealer positioning data. Walls = strikes with the most call / put gamma within ±25% of spot. Credit "line" = 60-day average spread; week/month states and the swing-low thresholds (+GEX breadth ≥ 34%, SPY gamma > 0) follow your print; the rest is our implementation. Context only — not trading rules.`;
 }
+// Safari reports a non-JSON reply (cold start, 502 page) as "The string did not match the expected pattern".
+// Read text, parse it ourselves, and keep the last good data on screen instead of blanking the page.
+async function getJson(url) {
+  const r = await fetch(url, { headers: { accept: 'application/json' }, cache: 'no-store' });
+  if (r.status === 401) { location.assign('/'); throw new Error('Sign in required'); }
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { throw new Error(`server busy (HTTP ${r.status}) — showing the last good data, retrying`); }
+}
+const KEEP = 'qs-zone-last';
+function saveLast(z, b) { try { localStorage.setItem(KEEP, JSON.stringify({ z, b })); } catch {} }
+function showLast() { try { const o = JSON.parse(localStorage.getItem(KEEP) || 'null'); if (o && o.z && !S) { B = o.b || null; render(o.z); bookStrips(B); } } catch {} }
 async function load() {
-  try {
-    const [r, rb] = await Promise.all([
-      fetch('/api/zone', { headers: { accept: 'application/json' } }),
-      fetch('/api/zone/books', { headers: { accept: 'application/json' } }),
-    ]);
-    if (r.status === 401 || rb.status === 401) return location.assign('/');
-    B = await rb.json();
-    render(await r.json());
-    bookStrips(B);
-  } catch (e) { $('#errs').innerHTML = `<div class="card notice">Could not load: ${esc(e.message)}</div>`; }
+  const [zr, br] = await Promise.allSettled([getJson('/api/zone'), getJson('/api/zone/books')]);
+  const msgs = [];
+  if (br.status === 'fulfilled') B = br.value; else msgs.push('books: ' + br.reason.message);
+  if (zr.status === 'fulfilled') {
+    try { render(zr.value); bookStrips(B); saveLast(zr.value, B); } catch (e) { msgs.push('render: ' + e.message); }
+  } else { msgs.push('zone: ' + zr.reason.message); showLast(); }
+  if (msgs.length) $('#errs').insertAdjacentHTML('beforeend', `<div class="card notice">Could not load: ${esc(msgs.join(' · '))}</div>`);
 }
 $('#refresh').onclick = load; $('#q').oninput = () => S && levels(S.levels);
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString(); }, 1000);
-load(); setInterval(() => { if (!document.hidden) load(); }, 15000);
+showLast(); load(); setInterval(() => { if (!document.hidden) load(); }, 15000);
 </script>
 </body>
 </html>

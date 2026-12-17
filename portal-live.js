@@ -5,6 +5,7 @@ const keyless = require("./keyless");
 const math = require("./portal-math");
 const lastgood = require("./lastgood");
 const store = require("./store");
+const feed = require("./feed");
 const { nyParts } = require("./oms/simbroker");
 
 const SECTORS = [["XLK", "Software & IT"], ["XLF", "Financials"], ["XLV", "Health Care"], ["XLE", "Energy"], ["XLI", "Industrials"], ["XLY", "Discretionary"], ["XLP", "Staples"], ["XLU", "Utilities"], ["XLB", "Materials"], ["XLRE", "Real Estate"], ["XLC", "Communication"]];
@@ -288,5 +289,21 @@ function start(log) {
   // Every 60 seconds while US stocks trade (04:00–20:00 ET), every 10 minutes otherwise.
   let last = Date.now();
   setInterval(() => { const gap = marketHours() ? 15e3 : 10 * 60e3; if (Date.now() - last >= gap - 2e3) { last = Date.now(); tick(); } }, 15e3).unref();
+  // GitHub Actions feed: if this host's own pass is missing or older, show the feed's last full pass.
+  const pull = () => feed.pull().then(f => { if (useFeed(f) && log) log("keyless portal: used the GitHub feed pass"); }).catch(() => {});
+  pull(); setInterval(pull, 90e3).unref();
 }
-module.exports = { CHARTS, start, refresh, snapshot, _assemble: assemble };
+function useFeed(f) {
+  const p = f && f.portal, at = p && Date.parse(p.updatedAt);
+  if (!p || !at) return false;
+  const mine = state.data && Date.parse(state.data.updatedAt);
+  if (state.data && mine && mine >= at) return false;
+  state.data = p; state.at = 0;          // state.at 0 keeps the host's own refresh due
+  return true;
+}
+async function refreshWithin(ms) {       // never hold a request longer than ms: the last pass (or the feed) is served meanwhile
+  const job = refresh(); job.catch(() => {});
+  if (!state.data) { try { useFeed(await feed.pull()); } catch {} }
+  return Promise.race([job, new Promise(r => setTimeout(r, ms))]).catch(() => null);
+}
+module.exports = { CHARTS, start, refresh, refreshWithin, snapshot, useFeed, _assemble: assemble };

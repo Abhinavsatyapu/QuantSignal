@@ -132,14 +132,27 @@ const views = { macro, quants, blocks, cohorts, strategies, plan, fleet, grid, c
 
 async function load(which, into) {
   const extra = which === "grid" && window.__gridSym ? "?symbol=" + encodeURIComponent(window.__gridSym) : "";
-  const r = await fetch("/api/live/" + which + extra, { headers: { accept: "application/json" } });
-  if (r.status === 401) return location.assign("/");
-  const d = await r.json();
   const el = document.querySelector(into);
+  const key = "qs-live-" + which + extra;
+  let d;
+  try {
+    const r = await fetch("/api/live/" + which + extra, { headers: { accept: "application/json" }, cache: "no-store" });
+    if (r.status === 401) return location.assign("/");
+    const t = await r.text();
+    try { d = JSON.parse(t); } catch { throw new Error("server busy (HTTP " + r.status + ")"); }
+    if (d && !d.pending && !d.error) { try { localStorage.setItem(key, t); } catch {} }
+  } catch (e) {
+    // keep the last good pass on screen (this browser's copy) instead of an error box
+    let prev = null; try { prev = JSON.parse(localStorage.getItem(key) || "null"); } catch {}
+    if (prev && el && !el.dataset.filled) { d = prev; d.__stale = e.message; }
+    else if (el && el.dataset.filled) { const s = document.getElementById("liveAt"); if (s) { s.style.color = "#e3a33d"; s.textContent = "● " + e.message + " — last good data kept, retrying"; } return; }
+    else throw e;
+  }
   if (!el) return;
+  if (d.pending) { let prev = null; try { prev = JSON.parse(localStorage.getItem(key) || "null"); } catch {} if (prev) d = prev; }
   if (d.pending) { el.innerHTML = `<div class="card">${esc(d.message || "Loading…")}</div>`; return; }
   if (d.error && !views[which]) { el.innerHTML = `<div class="card">${esc(d.error)}</div>`; return; }
-  el.innerHTML = views[which](d);
+  el.innerHTML = views[which](d); el.dataset.filled = "1";
   const lv = document.getElementById("src"); if (lv && into === "#app") { let t = document.getElementById("liveAt"); if (!t) { t = document.createElement("span"); t.id = "liveAt"; t.style.cssText = "margin-left:8px;color:#2fc27a;font-size:12px"; lv.after(t); } const at = d.updatedAt ? Date.parse(d.updatedAt) : null, age = at ? (Date.now() - at) / 1000 : null;
     t.style.color = age != null && age < 180 ? "#2fc27a" : "#e3a33d";
     t.textContent = at ? "● " + (age < 180 ? "live" : "delayed") + " · " + (asOfLine(d) || "no session date") + " · page refreshes every 15 s" : "● no data time from the server"; }
