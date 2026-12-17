@@ -113,9 +113,16 @@ function readTerrain(rows, spot, flipInfo) {
   const putWall = rows.reduce((b, r) => pOf(r) > (b ? pOf(b) : 0) ? r : b, null);
   const loc = here ? (here.kind === "VALLEY" ? "IN A VALLEY" : "ON A CREST") : "ON THE PLAIN";
   // Score: −1 (fully short gamma, amplifying) … +1 (fully long gamma, pinning), local ±3 %.
+  // Low-priced names list strikes $1–5 apart, so ±3 % can hold one or two strikes and the score snaps to a false ±1.00.
+  // Use ±3 % when it holds at least 6 strikes with gamma; otherwise the 6 nearest strikes with gamma (max ±15 %).
+  // If that still leaves fewer than 4, or only one side of the book was measured, the score is not shown (null).
+  const live = rows.filter(r => r.net !== 0 && Math.abs(r.K / spot - 1) <= 0.15);
+  let local = live.filter(r => Math.abs(r.K / spot - 1) <= 0.03);
+  if (local.length < 6) local = live.slice().sort((a, b) => Math.abs(a.K - spot) - Math.abs(b.K - spot)).slice(0, 6);
   let pos = 0, neg = 0;
-  for (const r of rows) if (Math.abs(r.K / spot - 1) <= 0.03) { if (r.net > 0) pos += r.net; else neg -= r.net; }
-  const score = pos + neg > 0 ? (pos - neg) / (pos + neg) : null;
+  for (const r of local) { if (r.net > 0) pos += r.net; else neg -= r.net; }
+  const sided = rows.some(r => (r.c$ || 0) > 0) && rows.some(r => (r.p$ || 0) > 0) || rows.every(r => r.c$ == null);
+  const score = local.length >= 4 && sided && pos + neg > 0 ? (pos - neg) / (pos + neg) : null;
   let terrain = "OTHER";
   if (here && here.kind === "CREST" || (score != null && score < -0.1) || (netAtSpot != null && netAtSpot < 0)) terrain = "AMPLIFIED";
   else if (here && here.kind === "VALLEY" || (score != null && score > 0.3)) terrain = "PINNED";

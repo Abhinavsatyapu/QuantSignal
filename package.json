@@ -1,1 +1,1 @@
-{"name":"quantsignal-chatgpt","private":true,"description":"QuantSignal Terminal (ChatGPT version) behind a password","dependencies":{"@netlify/server":"^0.2.1","pg":"8.13.1"},"engines":{"node":">=20"},"scripts":{"start":"node server.js"}}
+{"name":"quantsignal-chatgpt","private":true,"description":"QuantSignal Terminal (ChatGPT version) behind a password","dependencies":{"@netlify/blobs":"^11.1.13","@netlify/server":"^0.2.1","pg":"8.13.1"},"engines":{"node":">=20"},"scripts":{"start":"node server.js"}}

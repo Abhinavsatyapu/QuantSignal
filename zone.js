@@ -253,7 +253,16 @@ function legs(series) {           // drain / build leg of the +GEX breadth serie
 async function gamma(log) {
   const day = nyNow().day, list = tickers(), px = await spots(list);
   const names = [], fails = [], reasons = {}, sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Resume: a host that stops mid-pass (serverless scale-down) keeps the names already read this pass (≤ 30 min old)
+  // and the next pass continues from there instead of starting over and never finishing.
+  let resumed = 0;
+  try { const c = await store.loadCache(), pr = c["gamma-progress"] && c["gamma-progress"].data;
+    if (pr && pr.day === day && Date.now() - pr.at < 30 * 60e3 && Array.isArray(pr.names)) { for (const g of pr.names) names.push(g); resumed = pr.names.length; } } catch {}
+  const done = new Set(names.map(n => n.t));
+  let sinceSave = 0;
   for (const t of list) {
+    if (done.has(t)) continue;
+    if (++sinceSave >= 10) { sinceSave = 0; store.saveCache("gamma-progress", { day, at: Date.now(), names }, Date.now()).catch(() => {}); }
     for (let attempt = 0; attempt < 3; attempt++) {
       try { const p = px.get(t); const g = await gexFor(t, true, p && p.last); names.push({ ...g, sector: sectorOf(t), chg: p ? p.chg : null }); break; }
       catch (e) { const k = e.status ? "HTTP " + e.status : why(e); if ((e.status === 429 || e.status >= 500 || !e.status) && attempt < 2) { await sleep((e.status === 429 ? 8000 : 2000) * (attempt + 1)); continue; } reasons[k] = (reasons[k] || 0) + 1; fails.push(t); break; }
@@ -283,7 +292,8 @@ async function gamma(log) {
              names: a.sort((x, y) => y.norm - x.norm).map(x => [x.t, +x.norm.toFixed(3)]) };
   }).sort((a, b) => b.n - a.n || a.sector.localeCompare(b.sector));
   const cvals = cohorts.filter(c => !c.thin).map(c => c.posBreadth), dispersion = cvals.length > 1 ? Math.sqrt(mean(cvals.map(x => (x - mean(cvals)) ** 2))) : null;
-  if (log) log(`zone gamma (${hasAlpaca() ? "alpaca" : "yahoo"}): ${names.length} names ok, ${fails.length} skipped ${JSON.stringify(reasons)}`);
+  store.saveCache("gamma-progress", { day, at: 0, names: [] }, Date.now()).catch(() => {});
+  if (log) log(`zone gamma (${hasAlpaca() ? "alpaca" : "yahoo"}): ${names.length} names ok${resumed ? " (" + resumed + " resumed)" : ""}, ${fails.length} skipped ${JSON.stringify(reasons)}`);
   const d7 = back(7) != null ? br - back(7) : null;
   const out = { day, source: hasAlpaca() ? "alpaca" : "yahoo", spy, qqq, breadth: br, names: stocks.length, missing: fails.length, skipped: fails,
            d1: back(1) != null ? br - back(1) : null, d3: back(3) != null ? br - back(3) : null, d7, d10: back(10) != null ? br - back(10) : null,
